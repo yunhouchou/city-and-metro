@@ -295,7 +295,12 @@
       document.head.appendChild(sheet);
     }
     // 先并发下载，再按依赖顺序执行。网络错误只重试缺失的文件，避免后续模块在依赖缺失时运行。
-    const urls = files.map(node => node.getAttribute('src'));
+    // GitHub Pages 直接发布源码。预加载与执行共用版本，避免 Safari 混用新旧声音模块。
+    const versions = { 'js/sound.js': '1c4301e2a992cc9a', 'js/ui.js': '7f1f3323855fad44' };
+    const urls = files.map(node => {
+      const src = node.getAttribute('src');
+      return versions[src] ? src + '?v=' + versions[src] : src;
+    });
     const main = urls.pop();
     let styled = false, next = 0;
     function start() {
