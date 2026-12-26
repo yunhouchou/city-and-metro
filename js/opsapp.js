@@ -414,7 +414,7 @@
     const go = function (v, target) {
       if (v === 'lines' || v === 'stations') { setRoot(v); if (target) (v === 'lines' ? openLine : openStation)(target); return; }
       if (v === 'fare') { setRoot('fare'); return; }
-      if (v === 'finance') { setRoot('finance'); return; }
+      if (v === 'finance') { if (target === 'auto') st.tab.finance = 'auto'; setRoot('finance'); return; }
       if (v === 'takeover' && navs.takeover) { if (target) self._tk = { rid: target }; setRoot('takeover'); return; }
       if (v === 'gates' && !navs.gates.hidden) { setRoot('gates'); return; }
       setRoot(v === 'fleet' && g.fleet ? 'fleet' : 'home');
@@ -952,10 +952,98 @@
       { key: 'net', label: '月盈亏', cls: 'num', value: function (r) { return r.net; }, cell: function (r) { return money(r.net); } },
       { key: 'tod', label: '', cls: 'mc-act', cell: function (r) { return h('button', { class: 'btn sm', 'data-fin-tod': r.id, 'aria-expanded': st.todOpen === r.id ? 'true' : 'false', 'aria-controls': st.todOpen === r.id ? 'mc-fin-tod' : null, onclick: function (e) { e.stopPropagation(); toggleFinanceTod(r.id); } }, r.lv >= CM.TOD.LEVELS.length - 1 ? '商业详情' : (r.lv ? '升级商业' : '商业开发')); } },
     ];
+    // 按当前周平均客流给出试算。编辑期间只刷新试算区，保留正在输入的值和焦点。
+    let investmentEditor;
+    const investmentView = function () {
+      const E = g.econ, T = CM.TOD, free = E.isFree(), unit = (CFG.money.div || 1) * 10000;
+      const mark = h('span'), form = h('div', { class: 'mc-pad ta-form' });
+      const result = h('div', { class: 'mc-pad ta-result', 'aria-live': 'polite' });
+      const report = h('div', { class: 'ta-report' }), debt = h('div', { class: 'ta-debt' });
+      const number = (name, value, key) => h('input', { type: 'number', inputmode: 'decimal', min: 0, step: 'any',
+        value, 'aria-label': name, 'data-ta': key, oninput: () => refresh() });
+      const years = E.todAuto.years.map((v, i) => number(T.LEVELS[i + 1].name + '回本年限', v, 'level-' + (i + 1)));
+      const reserve = number('最低资金储备（' + CFG.money.yi + '）', +(E.todAuto.reserve / unit).toPrecision(12), 'reserve');
+      const row = (title, value, cls) => h('div', { class: 'ta-row' }, h('span', { class: 'grow' }, title), h('b', { class: cls || '' }, value));
+      const hint = text => h('div', { class: 'ta-hint' }, text);
+      const status = q => q.reason === 'overdue' ? '存在逾期债务，暂停自动投资' : q.reason === 'waiting' ? '等待客流更新' :
+        q.stations ? q.stations + ' 站 · 投入 ' + U.fmtMoney(q.cost) : q.limited ? '可用资金不足，暂缓投资' : '暂无符合条件的项目';
+      const read = () => {
+        const p = { years: years.map(el => el.valueAsNumber), reserve: free ? E.todAuto.reserve : reserve.valueAsNumber * unit };
+        return [...p.years, p.reserve].every(v => Number.isFinite(v) && v >= 0 && v <= Number.MAX_SAFE_INTEGER) ? p : null;
+      };
+      const save = (enabled, stop) => {
+        if (g.pending || g.jumping || g.settlementError) { self.toast('请在结算完成后再调整投资策略', 'warn'); return; }
+        const p = stop ? E.todAuto : read();
+        if (!p) return;
+        E.todAuto = T.policy({ ...p, enabled, last: E.todAuto.last });
+        g.touch(); g.emit('finance');
+        self.toast(stop ? '已关闭自动投资' : enabled ? '已保存，下月初按新规则投资' : '已保存设置，自动投资仍关闭', 'good');
+        draw();
+      };
+      const secondary = h('button', { class: 'btn ta-secondary', onclick: () => save(false, E.todAuto.enabled) },
+        E.todAuto.enabled ? '关闭自动投资' : '仅保存设置');
+      const apply = h('button', { class: 'btn primary ta-apply', onclick: () => save(true, false) },
+        ic('check', 15), E.todAuto.enabled ? '保存设置' : '保存并开启');
+      const refresh = () => {
+        const a = E.todAuto, p = read();
+        mark.className = 'tag' + (a.enabled ? ' good' : '');
+        mark.textContent = a.enabled ? '已开启' : '未开启';
+        const last = a.last;
+        report.replaceChildren(...(last ? [h('b', null, Math.floor(last.ym / 12) + ' 年 ' + (last.ym % 12 + 1) + ' 月执行结果'), h('div', null, status(last))] : []));
+        if (!free) {
+          const due = E.bonds.reduce((total, b) => {
+            const k = b.paidYears + 1, at = b.ym0 + k * 12;
+            return b.done || k > b.term || at <= g.ym() || at > g.ym() + 12 ? total : total + b.amount * (b.rate + (k === b.term ? 1 : 0));
+          }, 0);
+          debt.replaceChildren(h('span', null, '未来 12 个月到期本息 ' + U.fmtMoney(due)));
+          if (due > 0 && !E.cityAccounts) debt.appendChild(h('button', { class: 'linkbtn', onclick: () => {
+            reserve.value = String(Math.ceil(due / unit * 10000) / 10000); refresh();
+          } }, '填入储备'));
+        }
+        apply.disabled = !p || !p.years.some(Boolean);
+        secondary.disabled = !a.enabled && !p;
+        result.replaceChildren();
+        if (!p) { result.appendChild(h('b', { class: 'bad' }, '请填写有效的回本年限和储备金额，数值不能为负。')); return; }
+        if (!p.years.some(Boolean)) { result.appendChild(h('b', null, '至少为一档设置大于 0 的回本年限。')); return; }
+        const q = T.planAuto(g, p);
+        result.append(h('strong', null, status(q)));
+        if (q.stations) {
+          result.append(row('预计每月净收益增加', '+' + U.fmtMoney(q.gain), 'good'));
+          if (!free) {
+            result.append(row('使用建设专项资金', U.fmtMoney(q.capex)), row('投资后一般资金', U.fmtMoney(E.funds - (q.cost - q.capex))));
+          }
+          result.append(h('div', { class: 'ta-order' }, '优先投资项目 · 最多显示 5 项'));
+          for (const item of q.items.slice(0, 5)) {
+            result.append(row(h('span', null, h('b', null, g.net.stations[item.id].name), h('small', null, T.LEVELS[item.level].name)),
+              '约 ' + U.fmtNum(item.pay, 1) + ' 年'));
+          }
+        }
+        if (q.limited) result.append(hint(q.limited + ' 站的下一档达到回本要求，受资金限制暂缓。'));
+        result.append(hint('按当前余额与客流估算。只在月初扣款，开发后不退款。'));
+      };
+      form.append(h('div', { class: 'ta-row' }, h('b', { class: 'grow' }, '最长回本年限'),
+        h('button', { class: 'linkbtn ta-reset', onclick: () => { years.forEach(el => { el.value = '6'; }); refresh(); } }, '全部设为 6 年')));
+      years.forEach((el, i) => form.append(h('label', { class: 'ta-row' },
+        h('span', { class: 'grow' }, T.LEVELS[i + 1].name), '≤', el, '年')));
+      form.append(hint('按新增净收益逐级判断，优先投回本快的项目。同一站可连续升级，填 0 停用该档，不能跳级。'));
+      if (!free) form.append(h('label', { class: 'ta-row ta-reserve' },
+        h('b', { class: 'grow' }, '最低资金储备'), reserve, CFG.money.yi), debt,
+        hint('月初先还到期本息。一般资金低于储备时暂停投资，达标后优先用专项资金。' +
+          (E.cityAccounts ? '广佛两市分别保留上述金额。' : '') + '储备只限制自动投资。'));
+      else form.append(hint('自由建造资金不限，投入金额仅供参考。'));
+      form.append(h('div', { class: 'ta-actions' }, secondary, apply));
+      const el = h('div', { class: 'tod-auto' },
+        h('section', { class: 'mc-card' }, cardHead('车站商业自动投资', null, mark), form),
+        h('section', { class: 'mc-card' }, cardHead('全网试算', '按输入值预览'), result, report));
+      refresh();
+      return { el, refresh, unit };
+    };
     const financeView = function () {
       setBar([['财务']]);
-      const tab = st.tab.finance || (st.tab.finance = 'lines'), D = CM.Finance ? CM.Finance.compute(g) : null;
-      const tabs = h('div', { class: 'mc-tools' }, h('div', { class: 'seg-ctl sm', role: 'tablist' }, [['lines', '线路收支'], ['stations', '车站收支与商业开发']].map(function (x) { return h('button', { class: tab === x[0] ? 'on' : '', role: 'tab', 'data-silent': '1', onclick: function () { if (st.tab.finance !== x[0]) sfx('tab'); st.tab.finance = x[0]; draw(); } }, x[1]); })));
+      const tab = st.tab.finance || (st.tab.finance = 'lines');
+      const tabs = h('div', { class: 'mc-tools' }, h('div', { class: 'seg-ctl sm', role: 'tablist' }, [['lines', '线路收支'], ['stations', '车站收支与商业开发'], ['auto', '自动投资']].map(function (x) { return h('button', { class: tab === x[0] ? 'on' : '', role: 'tab', 'aria-selected': String(tab === x[0]), 'data-silent': '1', 'data-fin-tab': x[0], onclick: function () { if (st.tab.finance === x[0]) return; sfx('tab'); st.tab.finance = x[0]; draw(); content.scrollTop = 0; } }, x[1]); })));
+      if (tab === 'auto') { investmentEditor = investmentView(); setContent([tabs, investmentEditor.el]); return; }
+      const D = CM.Finance ? CM.Finance.compute(g) : null;
       if (!D || !D.ready) { setContent([tabs, h('section', { class: 'mc-card' }, empty('coin', '收支计算中', '线路运营后，这里按月显示每条线路、每座车站的票款、成本与盈亏。'))]); return; }
       const T = D.tot, cost = T.train + T.station + T.todCost, net = T.fare + T.com - cost;
       const sum = h('section', { class: 'mc-card mc-pad' }, h('div', { class: 'mc-kpis' },
@@ -1127,6 +1215,9 @@
     const api = { close: close, go: go, refresh: function () {
       if (closing) return;
       if (st.view === 'fare' && fareEditor) fareEditor.refreshFare();
+      if (st.view === 'finance' && st.tab.finance === 'auto' && investmentEditor?.unit === (CFG.money.div || 1) * 10000) {
+        setBar([['财务']]); investmentEditor.refresh(); drawRail(); drawDraft(); return;
+      }
       const editing = activeEditor();
       if (editing) refreshAfterEdit = true;
       if (editing || (refreshAfterEdit && editPointer != null) || st.hold || st.view === 'fare') { drawRail(); drawDraft(); return; }

@@ -397,6 +397,14 @@
       }
 
       if (committed) {
+        // 跨月账目（含到期本息）通过校验后才动正式车站，避免重试时留下未扣款的升级。
+        if (monthEnd && this.econ.todAuto?.enabled) {
+          const batch = CM.TOD.runAuto(this);
+          if (batch?.stations && !this.econ.isFree()) {
+            const row = this.history[this.history.length - 1];
+            row.funds = this.econ.funds; row.capex = this.econ.capex;
+          }
+        }
         if (monthEnd && CM.Folks && this === CM.game) {
           try { CM.Folks.monthly(this); } catch (error) { console.warn('市民故事更新失败', error); }
         }
@@ -959,21 +967,30 @@
   };
   // 拖动等连续编辑：开始时记一次撤销点
   Game.prototype.beginLive = function () { const d = this.ensureDraft(); d.liveSnap = JSON.stringify(d.net); };
+  // 自动投资立即生效。只在取出某个撤销点时同步商业，避免升级几百站时反复解析整份历史。
+  function restoreDraftNet(g, text) {
+    const net = JSON.parse(text);
+    for (const id in net.stations) {
+      const level = g.net.stations[id]?.tod;
+      if (level) net.stations[id].tod = level;
+    }
+    return net;
+  }
   Game.prototype.liveEdit = function (fn) { const d = this.ensureDraft(); fn(d.net); d.ver++; this.invalidatePrediction(); this.emit('draftLive'); };
   Game.prototype.endLive = function (changed) {
     const d = this.draft; if (!d || !d.liveSnap) return;
     if (changed) { M.pruneShared(d.net); d.undo.push(d.liveSnap); if (d.undo.length > 120) d.undo.shift(); d.redo = []; }
-    else d.net = JSON.parse(d.liveSnap);
+    else d.net = restoreDraftNet(this, d.liveSnap);
     d.liveSnap = null; d.ver++; this.invalidatePrediction(); this.emit('draft');
   };
   Game.prototype.undo = function () {
     const d = this.draft; if (!d || !d.undo.length) return false;
-    d.redo.push(JSON.stringify(d.net)); d.net = JSON.parse(d.undo.pop()); d.ver++;
+    d.redo.push(JSON.stringify(d.net)); d.net = restoreDraftNet(this, d.undo.pop()); d.ver++;
     this.invalidatePrediction(); this.emit('draft'); return true;
   };
   Game.prototype.redo = function () {
     const d = this.draft; if (!d || !d.redo.length) return false;
-    d.undo.push(JSON.stringify(d.net)); d.net = JSON.parse(d.redo.pop()); d.ver++;
+    d.undo.push(JSON.stringify(d.net)); d.net = restoreDraftNet(this, d.redo.pop()); d.ver++;
     this.invalidatePrediction(); this.emit('draft'); return true;
   };
   Game.prototype.cancelDraft = function () {

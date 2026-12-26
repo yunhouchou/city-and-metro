@@ -43,6 +43,7 @@
     this.fisc = null;          // 财力系数 { y, f }（城市经济每年 1 月设定）
     this.quoteFn = null;       // 新发债券的利率报价（城市经济提供；不保存）
     this.fareAuto = null; if (mode !== 'free') this.setFareAuto(true, y);   // 随物价自动调价默认开启（v3.0 玩家建议）；读档时按存档里的设置
+    this.todAuto = TOD.policy();
   }
   CM.Economy = Economy;
   // 财政收入不含借款。运营补贴和跨境附加费已分别计入拨款与票款。
@@ -106,6 +107,112 @@
       return out;
     },
   };
+  // 单站面板与全网自动投资共用客流、成本及增量回本口径；金额为内部万元。
+  TOD.info = function (g, id) {
+    const m = g.model, C = m.net?.C, k = C?.sIndex.get(id), s = g.net.stations[id];
+    if (!s || k == null || !C.serviced[k]) return null;
+    const sd = m.dailyStale ? null : m.stDaily, y = g.clock.y, hub = C.stationLines[k]?.size >= 2;
+    const flow = sd && k < sd.inn.length ? sd.inn[k] + sd.out[k] + sd.xfer[k] : 0;
+    const month = l => TOD.stationDaily(l, flow, hub, y, g) * 30.4;
+    const cost = l => TOD.stationCost(l, y, s.size, hub) * 30.4;
+    return { s, lv: s.tod || 0, y, flow, hub, month, cost, net: l => month(l) - cost(l) };
+  };
+  TOD.quote = function (I, level, from = I.lv) {
+    const cost = Math.max(0, TOD.cost(level, I.y, I.s.size, I.hub) - TOD.cost(from, I.y, I.s.size, I.hub));
+    const net = I.net(level), gain = net - (from ? I.net(from) : 0);
+    return { cost, net, gain, pay: gain > 0 ? cost / (gain * 12) : Infinity };
+  };
+
+  // 旧档及格式不完整的策略一律关闭。0 年表示禁止自动建设该级。
+  const validAmount = v => Number.isFinite(v) && v >= 0 && v <= Number.MAX_SAFE_INTEGER;
+  TOD.policy = function (p) {
+    if (!p || !Array.isArray(p.years) || p.years.length !== 3 || ![...p.years, p.reserve].every(validAmount))
+      return { enabled: false, years: [6, 6, 6], reserve: 10000 };
+    const cfg = { enabled: p.enabled === true, years: p.years.slice(), reserve: p.reserve };
+    const a = p.last;
+    if (a && Number.isSafeInteger(a.ym) && [a.stations, a.cost, a.gain, a.limited].every(validAmount))
+      cfg.last = { ym: a.ym, stations: a.stations, cost: a.cost, gain: a.gain, limited: a.limited,
+        reason: ['overdue', 'waiting'].includes(a.reason) ? a.reason : '' };
+    return cfg;
+  };
+
+  // 只在月初和编辑策略时试算。逐站逐级核对，候选项按回本快慢排队，先决项目必须先获批。
+  TOD.planAuto = function (g, policy) {
+    const p = TOD.policy(policy), e = g.econ, m = g.model, C = m.net?.C, A = e.cityAccounts, free = e.isFree();
+    const out = { items: [], stations: 0, cost: 0, capex: 0, gain: 0, limited: 0, reason: '', accounts: undefined };
+    if (!free && e.overdue > MONEY_EPS) { out.reason = 'overdue'; return out; }
+    if (!C || !m.stDaily || m.dailyStale) { out.reason = 'waiting'; return out; }
+    // 广佛按车站所在地从各自账户支付。试算不调整实际账簿。
+    const budgets = {};
+    if (A) {
+      const copy = { ...A, cash: { ...A.cash }, capital: { ...A.capital } };
+      CM.Guangfo.align({ funds: e.funds, capex: e.capex, cityAccounts: copy });
+      out.accounts = {};
+      for (const id of CM.Guangfo.ids) {
+        budgets[id] = { cash: copy.cash[id], capital: copy.capital[id] };
+        out.accounts[id] = { construction: 0 };
+      }
+    } else budgets.all = { cash: e.funds, capital: e.capex };
+    const candidates = [];
+    for (const { id } of C.stations) {
+      const I = TOD.info(g, id);
+      if (!I || !(I.flow > 0) || !Number.isFinite(I.flow) || I.lv >= 3 ||
+          (g.draft && (!g.draft.net.stations[id] || g.draft.net.stations[id].v))) continue;
+      const account = A ? CM.Guangfo.cityAt(g.city, I.s.x, I.s.y) : 'all';
+      let priority = 0;
+      for (let level = I.lv + 1; level <= 3; level++) {
+        const limit = p.years[level - 1];
+        if (!limit) break;
+        const q = TOD.quote(I, level, level - 1);
+        if (!(q.net > 0 && q.gain > 0 && Number.isFinite(q.gain) && q.cost > 0 && q.pay <= limit)) break;
+        priority = Math.max(priority, q.pay);
+        candidates.push({ id, level, account, priority, ...q });
+      }
+    }
+    candidates.sort((a, b) => a.priority - b.priority || a.level - b.level || a.cost - b.cost);
+    const approved = new Map();
+    for (const item of candidates) {
+      const { id, level, account, cost } = item;
+      if ((approved.get(id) ?? (g.net.stations[id].tod || 0)) !== level - 1) continue;
+      const b = budgets[account], spent = A ? out.accounts[account].construction : out.cost;
+      // 累计支出按原建设规则先用专项。一般资金不足储备时该账户暂停。
+      const balance = b.cash - Math.max(0, spent + cost - Math.max(0, b.capital));
+      if (!free && !(balance >= p.reserve)) { out.limited++; continue; }
+      if (A) out.accounts[account].construction += cost;
+      approved.set(id, level);
+      out.items.push(item);
+      out.cost += cost; out.gain += item.gain;
+    }
+    out.stations = approved.size;
+    if (!free) for (const id of Object.keys(budgets)) {
+      out.capex += Math.min(Math.max(0, budgets[id].capital), A ? out.accounts[id].construction : out.cost);
+    }
+    return out;
+  };
+  TOD.runAuto = function (g) {
+    const e = g.econ, p = TOD.policy(e.todAuto), ym = g.ym();
+    if (!p.enabled || e.failed || p.last?.ym === ym) return;
+    const q = TOD.planAuto(g, p);
+    const { stations, cost, gain, limited, reason } = q;
+    const title = '车站商业自动投资 · ' + stations + ' 站';
+    if (stations) {
+      e.spendBuild({ construction: cost }, title, g.clock, true, q.accounts);
+      for (const { id, level } of q.items) {
+        g.net.stations[id].tod = level;
+        if (g.draft?.net.stations[id]) g.draft.net.stations[id].tod = level;
+      }
+      if (g.draft) g.draft.evalVer = -1;
+    }
+    p.last = { ym, stations, cost, gain, limited, reason };
+    e.todAuto = p;
+    g.touch();
+    if (stations) {
+      g.logEvent({ tag: '经营', title, desc: '投入 ' + U.fmtMoney(cost) + '，预计每月多赚 ' + U.fmtMoney(gain) });
+      g.emit('todInvested');
+    }
+    return q;
+  };
+
   // 价格指数以本地图的价格基年（CFG.econBase）为 1，涨幅可分段
   Economy.prototype.costIndex = function (year) { return U.priceIndex(year, CFG.cost.inflation, CFG.econBase || 1990); };
   Economy.prototype.opsIndex = function (year) { return U.priceIndex(year, CFG.ops.inflation, CFG.econBase || 1990); };
@@ -595,6 +702,7 @@
 
   Economy.prototype.serialize = function () {
     return { mode: this.mode, funds: this.funds, fare: this.fare, cross: this.cross, cur: this.cur, ledger: this.ledger, sat: this.sat, mods: this.mods, negMonths: this.negMonths, lowSatMonths: this.lowSatMonths, failed: this.failed, satFactors: this.satFactors, lastDay: this.lastDay,
+      todAuto: TOD.policy(this.todAuto),
       capex: this.capex, bonds: this.bonds, bondIssued: this.bondIssued, overdue: this.overdue, overdueParts: this.overdueParts || null, overdueMonths: this.overdueMonths, flow: this.flow, bondSeq: this.bondSeq, svc: this._svc == null ? null : this._svc,
       y0: this.y0, fisc: this.fisc || null, built: this.built || 0, rate: this.rate || undefined, fareMark: this.fareMark != null ? this.fareMark : undefined, fareAuto: this.fareAuto || undefined, fareNote: this.fareNote || undefined, cityAccounts: this.cityAccounts };
   };
@@ -627,6 +735,7 @@
       capex: s.capex || 0, bonds: s.bonds || [], bondIssued: s.bondIssued || {}, overdue: s.overdue || 0, overdueParts: s.overdueParts || null, overdueMonths: s.overdueMonths || 0, flow: s.flow || [], bondSeq: s.bondSeq || 1, built: s.built || 0 });
     for (const id of Object.keys(s.cross || {})) if (Number.isFinite(s.cross[id]) && s.cross[id] >= 0) e.cross[id] = s.cross[id];
     e._svc = s.svc == null ? null : s.svc;
+    e.todAuto = TOD.policy(s.todAuto);
     e.y0 = s.y0 != null ? s.y0 : (s.ledger && s.ledger.length ? U.ymIndex(s.ledger[0].y, s.ledger[0].m) : null);   // 4.0 及更早的存档按最早的账本月份
     e.fareMark = Number.isFinite(s.fareMark) ? s.fareMark : null;   // 没调过价（含旧存档）：物价涨幅从开局算起，读档不改变
     const fa = s.fareAuto;

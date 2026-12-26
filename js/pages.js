@@ -227,12 +227,7 @@
   // 只选择是否开发与投入等级：一次投入，之后按本站客流逐日取得广告与租金收入（换乘站有枢纽溢价）；只能升级，不退还。
   // 车站详情页与地图快捷操作（quick.js）共用同一组控件；after 为操作完成后的刷新
   UI.prototype.todInfo = function (id) {
-    const g = this.g(), T = CM.TOD, s = g.net.stations[id], C = g.model.net ? g.model.net.C : null, k = C ? C.sIndex.get(id) : undefined;
-    if (!s || k === undefined || !C.serviced[k]) return null;
-    const sd = g.model.stDaily, flow = sd && k < sd.inn.length ? sd.inn[k] + sd.out[k] + sd.xfer[k] : 0, hub = !!(C.stationLines[k] && C.stationLines[k].size >= 2);
-    // month：每月收入（含经济周期）；cost：每月运营与维护成本；net：净收益（v2.5）
-    const month = function (l) { return T.stationDaily(l, flow, hub, g.clock.y, g) * 30.4; }, cost = function (l) { return T.stationCost(l, g.clock.y, s.size, hub) * 30.4; };
-    return { s: s, lv: s.tod || 0, flow: flow, hub: hub, month: month, cost: cost, net: function (l) { return month(l) - cost(l); } };
+    return CM.TOD.info(this.g(), id);
   };
   UI.prototype.todBody = function (id, after) {
     const g = this.g(), self = this, T = CM.TOD, I = this.todInfo(id), free = g.econ.isFree();
@@ -249,12 +244,16 @@
     T.LEVELS.forEach(function (L, l) {
       if (!l) return;
       // 回本按净收益（收入 − 运营与维护成本）；升级的净收益增量对应升级投入
-      const cost = Math.max(0, T.cost(l, g.clock.y, s.size, I.hub) - T.cost(lv, g.clock.y, s.size, I.hub)), inc = I.month(l), net = I.net(l), gain = net - (lv ? I.net(lv) : 0), pay = gain > 0 ? cost / (gain * 12) : Infinity, on = l <= lv;
+      const { cost, net, pay } = T.quote(I, l), inc = I.month(l), on = l <= lv;
       list.appendChild(h('div', { class: 'tod-lv' + (on ? ' on' : ''), onpointerenter: function () { if (l > lv) showLv(l); }, onpointerleave: function () { if (lv < topLv) showLv(lv + 1); } },
         h('div', { class: 'grow' }, h('b', null, l + ' · ' + L.name), h('small', null, L.desc),
           h('small', null, '每月收入约 ' + U.fmtMoney(inc) + '，成本约 ' + U.fmtMoney(I.cost(l))),
           h('small', { class: net < 0 ? 'bad' : '' }, net < 0 ? '按目前客流每月亏损约 ' + U.fmtMoney(-net) : '每月净收益约 ' + U.fmtMoney(net) + (on ? '' : ' · 投入 ' + U.fmtMoney(cost) + (isFinite(pay) ? ' · 约 ' + U.fmtNum(pay, pay < 10 ? 1 : 0) + ' 年回本' : ' · 难以回本')))),
         on ? h('span', { class: 'tag good' }, l === lv ? '经营中' : '已含') : h('button', { class: 'btn sm' + (l === lv + 1 ? ' primary' : ''), disabled: l !== lv + 1 ? true : null, onclick: function () {
+          const current = self.todInfo(id);
+          if (g !== self.g() || !current || current.lv !== l - 1 || T.quote(current, l).cost !== cost) {
+            self.toast('车站等级或开发费用已变化，请重新查看', 'warn'); if (after) after(); return;
+          }
           if (!free && !g.econ.canAffordBuild(cost)) { self.toast('资金不足：需要 ' + U.fmtMoney(cost), 'bad'); return; }
           g.econ.spendBuild({ construction: cost }, '车站商业开发：' + s.name + ' → ' + L.name, { y: g.clock.y, m: g.clock.m, d: g.clock.d }, true);
           patchDisplay(g, 'stations', id, { tod: l });
@@ -1933,6 +1932,10 @@
       for (const w of E.warnings()) el.appendChild(this.callout(w.level === 'danger' ? 'bad' : 'warn', 'warn', w.text));
       if (E.overdue > EPS) el.appendChild(this.callout('bad', 'warn', '存在逾期债务 ' + U.fmtMoney(E.overdue) + '（已 ' + E.overdueMonths + ' 个月）：每月收取逾期费用，' + (E.overdueMonths >= 6 ? '已暂停全部债券发行' : '城投债已暂停发行') + '。一般资金有余额时会自动偿还。'));
     }
+    const auto = E.todAuto;
+    el.appendChild(h('button', { class: 'fin-grant clickable tod-auto-link', onclick: function () { self.openOpsApp('finance', 'auto'); } },
+      ic('bag', 16), h('b', { class: 'grow' }, '车站商业自动投资'),
+      h('span', { class: 'tag' + (auto.enabled ? ' good' : '') }, auto.enabled ? '已开启' : '未开启'), ic('chev', 14)));
     // 本月收支：一行一项，收入绿色、支出橙色
     const mbox = h('div', { class: 'fin-month' });
     const row = function (icon, label, v, cls) { return h('div', { class: 'fm-row ' + cls }, CM.icon(icon, 15), h('span', { class: 'grow' }, label), h('b', { class: 'num' }, v)); };
