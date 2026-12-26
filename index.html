@@ -299,17 +299,19 @@
     // 先并发下载，再按依赖顺序执行。网络错误只重试缺失的文件，避免后续模块在依赖缺失时运行。
     // GitHub Pages 直接发布源码。样式和脚本按内容更新版本，避免 Safari 混用新旧模块。
     const versions = {
-      'css/style.css': '63160d2246734df2',
+      'css/style.css': '5bc3e826af4d74ba',
       'js/build-batch.js': '721fcb57bc24e068',
-      'js/game.js': 'c98b567d6ddbf419',
-      'js/pages.js': 'b27cf30a9cdff2dc',
+      'js/economy.js': '3c82513ddd727e3d',
+      'js/game.js': 'e4398981676c3563',
+      'js/opsapp.js': '3f056e7a3e942eb1',
+      'js/pages.js': '34e830cf0195c367',
       'js/render.js': '2966414be5a8f47d',
-      'js/screens.js': 'c291453f3a7b7d83',
-      'js/sim-stamp.js': '29fa169f9b6bc86b',
+      'js/screens.js': '64a91328785473d1',
+      'js/sim-stamp.js': 'ca6949d0348c94ad',
       'js/sim.js': '843026c93088e854',
       'js/sound.js': '1c4301e2a992cc9a',
       'js/tools.js': '23220575aecb4c3c',
-      'js/ui.js': 'bc4ef9d65dfb39a6',
+      'js/ui.js': '6e6573b62055eab2',
       'js/zone-od.js': '46e9f5b6e4d1e6d5'
     };
     const versioned = src => versions[src] ? src + '?v=' + versions[src] : src;
