@@ -5,7 +5,8 @@ const candidates=[process.env.CM_BROWSER,'C:/Program Files (x86)/Microsoft/Edge/
 const root=path.resolve(fileURLToPath(new URL(process.env.CM_TEST_DIST?'../dist/':'..',import.meta.url))),tempRoot=os.tmpdir(),task=await fs.mkdtemp(path.join(tempRoot,'city-metro-mobile-')),profile=path.join(task,'profile');await fs.mkdir(profile);const output=process.env.CM_MOBILE_OUTPUT&&path.resolve(process.env.CM_MOBILE_OUTPUT);if(output)await fs.mkdir(output,{recursive:true});
 const zoneODOnly=!!process.env.CM_ZONE_OD_ONLY,buildBatchOnly=!!process.env.CM_BUILD_BATCH_ONLY;
 const todAutoOnly=!!process.env.CM_TOD_AUTO_ONLY;
-const silentCheck=zoneODOnly||buildBatchOnly||todAutoOnly;
+const annualOnly=!!process.env.CM_ANNUAL_ONLY;
+const silentCheck=zoneODOnly||buildBatchOnly||todAutoOnly||annualOnly;
 const geoFixture=!silentCheck&&process.env.CM_GEO_RECOVERY_ONLY?{faults:new Map([['bj',[503]]]),requests:[]}:null;
 async function simulateGeoFailure(url, response) {
   if (silentCheck && /\.(?:wav|mp3|ogg|m4a|aac|flac|opus|webm)$/i.test(url.pathname)) {
@@ -41,7 +42,10 @@ const evaluate=async exp=>{const r=await send('Runtime.evaluate',{expression:exp
 const until=async(exp,ms=120000)=>{const start=Date.now();while(Date.now()-start<ms){if(await evaluate(exp))return;await delay(150);}throw Error('Wait '+exp+' '+errors.join('\n'));};
 const screenshot=async(name)=>{if(output)await fs.writeFile(path.join(output,name+'.png'),Buffer.from((await send('Page.captureScreenshot',{format:'png'})).data,'base64'));};
 await send('Runtime.enable');await send('Page.enable');await send('Emulation.setFocusEmulationEnabled',{enabled:true});await send('Emulation.setEmulatedMedia',{features:[{name:'prefers-reduced-motion',value:'reduce'}]});await send('Emulation.setTouchEmulationEnabled',{enabled:true});await send('Emulation.setDeviceMetricsOverride',{width:390,height:844,deviceScaleFactor:1,mobile:true});await until('!!window.CM?.ui&&!!document.querySelector(".start-menu")',30000).catch(e=>{throw Error([e.message,...errors.slice(0,2)].join('\n'))});
-if(todAutoOnly){
+if(annualOnly){
+ const {checkAnnual}=await import('./annual-browser-cases.mjs');
+ await checkAnnual({evaluate,send,until,screenshot});
+}else if(todAutoOnly){
  const {checkTodAuto}=await import('./tod-auto-browser-cases.mjs');
  await checkTodAuto({evaluate,send,until,screenshot});
 }else if(buildBatchOnly){
