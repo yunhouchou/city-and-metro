@@ -130,6 +130,7 @@
   <script src="js/metro.js"></script>
   <script src="js/road-kernel.js"></script>
   <script src="js/sim.js"></script>
+  <script src="js/zone-od.js"></script>
   <script src="js/bgnet.js"></script>
   <script src="js/economy.js"></script>
   <script src="js/guangfo.js"></script>
@@ -295,12 +296,21 @@
       document.head.appendChild(sheet);
     }
     // 先并发下载，再按依赖顺序执行。网络错误只重试缺失的文件，避免后续模块在依赖缺失时运行。
-    // GitHub Pages 直接发布源码。预加载与执行共用版本，避免 Safari 混用新旧声音模块。
-    const versions = { 'js/sound.js': '1c4301e2a992cc9a', 'js/ui.js': '7f1f3323855fad44' };
-    const urls = files.map(node => {
-      const src = node.getAttribute('src');
-      return versions[src] ? src + '?v=' + versions[src] : src;
-    });
+    // GitHub Pages 直接发布源码。样式和脚本按内容更新版本，避免 Safari 混用新旧模块。
+    const versions = {
+      'css/style.css': '58b5153d2c3cc4f6',
+      'js/pages.js': 'b27cf30a9cdff2dc',
+      'js/render.js': '2966414be5a8f47d',
+      'js/screens.js': '61820bd3399c0011',
+      'js/sim.js': '843026c93088e854',
+      'js/sim-stamp.js': '7af020896d3c84ab',
+      'js/sound.js': '1c4301e2a992cc9a',
+      'js/tools.js': 'd633680c08c218da',
+      'js/ui.js': 'b3bd2ea55d0f1057',
+      'js/zone-od.js': '46e9f5b6e4d1e6d5'
+    };
+    const versioned = src => versions[src] ? src + '?v=' + versions[src] : src;
+    const urls = files.map(node => versioned(node.getAttribute('src')));
     const main = urls.pop();
     let styled = false, next = 0;
     function start() {
@@ -338,7 +348,7 @@
       };
       document.head.appendChild(script);
     }
-    style(source.querySelector('link').getAttribute('href'), false);
+    style(versioned(source.querySelector('link').getAttribute('href')), false);
     for (const url of [...urls, main]) {
       const link = document.createElement('link');
       link.rel = 'preload'; link.as = 'script'; link.href = url;
