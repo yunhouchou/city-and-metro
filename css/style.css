@@ -3005,6 +3005,9 @@ button.vx-act.like:hover .vx-ib { background: rgba(240, 50, 110, 0.12); }
 @keyframes vxPop { 40% { transform: scale(1.35); } }
 .vx-loc { display: inline-flex; align-items: center; gap: 4px; border: 1px solid var(--vx-line); background: none; color: var(--muted); border-radius: 999px; padding: 3px 10px; font-size: 12px; cursor: pointer; }
 .vx-loc:hover { color: var(--accent); border-color: var(--accent); }
+.vx-app .vx-loc.vx-civic { min-height: 34px; margin-top: 7px; font-size: 13px; color: #00685f; background: #e4f5ef; border-color: #c4e8de; white-space: nowrap; }
+.vx-app .vx-ht .vx-civic { margin: 0 0 0 auto; flex-shrink: 0; }
+.vx-app .vx-ht small { min-width: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
 .vx-pin { grid-column: 2; display: flex; align-items: center; gap: 5px; font-size: 12.5px; font-weight: 700; color: var(--muted); margin: -3px 0 4px; }
 .vx-post.official .vx-ava { grid-row: 2; }
 .vx-post.official .vx-body { grid-row: 2; grid-column: 2; }
@@ -4976,3 +4979,72 @@ input[type=range][disabled]::-webkit-slider-thumb { transform: none; box-shadow:
 .scene-error p { margin: 12px 0; line-height: 1.6; }
 
 .compass { touch-action: none; }
+
+/* 民意回应。弹层保留下方的票价编辑器或地铁圈。 */
+.civic-link { text-align: left; flex-shrink: 0; }
+.fe-main .civic-link { margin: 0; }
+#screen .card.civic-book {
+  --civic-tone: #126e65; --civic-light: #e7f4f0;
+  width: min(806px, calc(100vw - 32px)); max-height: calc(100vh - 32px);
+  max-height: calc(var(--view-height) - var(--safe-top) - var(--safe-bottom) - 32px);
+  display: flex; flex-direction: column; overflow: hidden; padding: 0; border: 0;
+  line-height: 1.55; font-size: 14px; font-variant-numeric: tabular-nums; outline: none;
+}
+:root[data-theme="dark"] #screen .card.civic-book { --civic-tone: #76deca; --civic-light: #193b3d; }
+.civic-book small { font-size: 13px; color: var(--muted); }
+.civic-head, .civic-title, .civic-reward, .civic-est > div:first-child, .civic-actions, .civic-ledger,
+.civic-nav button { display: flex; align-items: center; gap: 10px; }
+.civic-head { flex: none; padding: 18px 24px; background: linear-gradient(107deg, #163950, #156665); }
+#screen .civic-head h2 { font-size: 21px; color: white; margin: 0 0 3px; }
+.civic-head small { color: #d0efea; }
+.civic-close { flex: none; width: 44px; height: 44px; display: grid; place-items: center; border: 1px solid #ffffff4d; border-radius: 12px; background: #ffffff12; color: white; cursor: pointer; }
+.civic-close:hover { background: #ffffff2e; }
+.civic-scroll { min-height: 0; overflow-y: auto; overscroll-behavior: contain; }
+.civic-layout { display: grid; grid-template-columns: 222px minmax(0, 1fr); }
+.civic-nav { display: grid; align-content: start; gap: 6px; padding: 18px 12px; background: var(--surface-2); border-right: 1px solid var(--line); }
+.civic-nav button { min-height: 78px; border: 1px solid transparent; border-radius: 12px; background: transparent; padding: 10px 12px; text-align: left; cursor: pointer; }
+.civic-nav button:hover { background: var(--hover); }
+.civic-nav button[aria-pressed="true"] { background: var(--surface-solid); color: var(--civic-tone); box-shadow: var(--shadow-sm); border-color: var(--line-strong); }
+.civic-nav button[aria-pressed="true"] small { color: inherit; }
+.civic-nav b, .civic-nav small, .civic-totals b { display: block; }
+.civic-panel { min-width: 0; min-height: 408px; padding: 22px 26px; display: flex; flex-direction: column; gap: 12px; overflow-wrap: anywhere; }
+.civic-title, .civic-est > div:first-child, .civic-ledger, .civic-actions { flex-wrap: wrap; }
+.civic-title, .civic-est > div:first-child { justify-content: space-between; }
+.civic-title h3 { margin: 0; font-size: 21px; }
+.civic-reward { border-radius: 24px; color: var(--civic-tone); background: var(--civic-light); font-size: 13px; font-weight: 700; padding: 5px 11px; gap: 6px; }
+.civic-est { padding: 13px 16px; border-radius: 14px; border: 1px solid var(--line-strong); }
+.civic-est > div:first-child span { font-weight: 700; color: var(--civic-tone); }
+.civic-est > small { display: block; margin-top: 8px; }
+.civic-totals { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 12px; border-block: 1px solid var(--line); padding: 10px 0; margin: 8px 0; }
+.civic-totals b { font-size: 16px; }
+.civic-totals > div:nth-child(2) b { color: var(--civic-tone); }
+.civic-progress-wrap { display: grid; gap: 6px; font-size: 13px; }
+.civic-progress-wrap b { color: var(--civic-tone); }
+.civic-progress { display: grid; grid-template-columns: 1fr auto; gap: 6px; }
+.civic-progress div { grid-column: 1 / -1; background: var(--surface-3); overflow: hidden; border-radius: 5px; }
+.civic-progress i { display: block; height: 6px; background: var(--civic-tone); border-radius: inherit; }
+.civic-actions { margin-top: auto; justify-content: flex-end; }
+.civic-actions .btn { min-height: 44px; min-width: 96px; }
+.civic-actions span { flex: 1 1 180px; font-size: 13px; color: var(--bad); }
+.civic-ledger { padding: 13px 24px; gap: 6px 18px; color: var(--muted); border-top: 1px solid var(--line-strong); font-size: 13px; }
+.civic-ledger b { color: var(--text); }
+.civic-error { color: var(--bad); }
+.civic-error:empty, .civic-actions:empty, .civic-progress-wrap:empty { display: none; }
+@media (max-width: 690px) {
+  .civic-layout { display: block; }
+  .civic-nav { grid-template-columns: repeat(2, minmax(0, 1fr)); padding: 10px; border: 0; }
+  .civic-nav button { min-height: 58px; padding: 6px 10px; font-size: 13px; }
+  .civic-head, .civic-ledger { padding: 12px 16px; }
+  .civic-panel { min-height: 0; padding: 16px; }
+  .civic-title h3 { font-size: 18px; }
+  .civic-est { padding: 10px; }
+  .civic-totals { gap: 6px; }
+  .civic-totals b { font-size: 14px; }
+}
+@media (max-width: 480px) {
+  #screen .card.civic-book { width: calc(100vw - 16px); }
+  .civic-totals { display: grid; grid-template-columns: 1fr; }
+  .civic-totals > div { display: flex; justify-content: space-between; gap: 8px; }
+  .civic-actions span { flex-basis: 100%; }
+  .civic-nav button { gap: 6px; }
+}
