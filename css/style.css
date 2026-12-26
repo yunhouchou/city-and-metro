@@ -3181,6 +3181,25 @@ button.vx-ava:hover { filter: brightness(.9); }
 .tod-lv.on { border-color: color-mix(in srgb, var(--good) 45%, transparent); background: var(--good-soft); }
 .tod-lv b { display: block; font-size: 13px; }
 .tod-lv small { display: block; font-size: 11.5px; color: var(--muted); line-height: 1.5; }
+.tod-auto-link { display: flex; width: 100%; align-items: center; gap: 8px; color: var(--text); text-align: left; min-height: 44px; }
+.tod-auto-link > .ico:first-child { color: var(--accent); }
+.tod-auto { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(304px, 100%), 1fr)); align-items: start; gap: 12px; font-size: 13px; }
+.tod-auto .ta-row, .tod-auto .ta-debt, .tod-auto .ta-actions { display: flex; align-items: center; gap: 8px; min-width: 0; }
+.tod-auto .ta-row { min-height: 32px; padding: 4px 0; font-variant-numeric: tabular-nums; }
+.tod-auto .ta-row .grow { min-width: 0; overflow-wrap: anywhere; }
+.tod-auto .ta-row small { display: block; font-size: 11.5px; color: var(--muted); margin-top: 2px; }
+.tod-auto .linkbtn { padding: 5px 0; min-height: 34px; }
+.tod-auto input { width: 78px; min-width: 0; height: 38px; border: 1px solid var(--line-strong); border-radius: 9px; font-size: 16px; font-variant-numeric: tabular-nums; color: var(--text); background: var(--surface-2); text-align: center; }
+.tod-auto input:focus { outline: none; border-color: var(--accent); box-shadow: var(--ring); }
+.tod-auto input:invalid { border-color: var(--bad); }
+.tod-auto .ta-reserve { border-top: 1px solid var(--line); padding-top: 12px; margin-top: 12px; flex-wrap: wrap; }
+.tod-auto .ta-reserve input { width: 96px; }
+.tod-auto .ta-hint, .tod-auto .ta-debt { font-size: 12px; line-height: 1.55; color: var(--muted); margin-top: 5px; flex-wrap: wrap; }
+.tod-auto .ta-actions { flex-wrap: wrap; justify-content: flex-end; margin-top: 14px; }
+.tod-auto .ta-actions .btn { min-height: 40px; padding-inline: 12px; }
+.tod-auto .ta-result > strong { display: block; font-size: 17px; color: var(--accent); margin: 2px 0 8px; }
+.tod-auto .ta-order { color: var(--muted); font-size: 12px; margin: 8px 0 4px; padding-top: 10px; border-top: 1px solid var(--line); }
+.tod-auto .ta-report:not(:empty) { border-top: 1px solid var(--line); background: var(--surface-2); border-radius: 0 0 12px 12px; padding: 10px 16px; line-height: 1.6; }
 @media (max-width: 760px) { .sat-dock { bottom: calc(76px + env(safe-area-inset-bottom)); } #newsHost { bottom: calc(130px + env(safe-area-inset-bottom)); } }
 
 /* Browser viewport and touch access for the new city selection. */
