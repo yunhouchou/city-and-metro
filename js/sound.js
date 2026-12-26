@@ -6,14 +6,60 @@
   let ac, master, noiseBuf, ambFilter;
   const buses = {}, active = new Set(), last = Object.create(null);
   let clickTimer, lastAction = -Infinity, lastReward = -Infinity;
+  let activated = false, away = false, pending = null, previousSession = null;
+  const nav = window.navigator || {};
+  // iPad 的「桌面网站」模式会使用 Mac 的设备标识。
+  const appleTouch = /iPad|iPhone|iPod/.test(nav.userAgent) ||
+    (nav.maxTouchPoints > 1 && /Mac/.test(nav.platform || nav.userAgent));
+  const audible = () => pref.enabled && pref.volume > 0 && !document.hidden && !away;
 
-  function ensure() {
-    if (!pref.enabled || document.hidden) return null;
+  function mediaSession(on) {
+    // 只在苹果触屏设备上使用媒体音量。静音或离开游戏时交还会话。
+    if (!appleTouch) return;
+    try {
+      const session = nav.audioSession;
+      if (!session) return;
+      if (on && previousSession === null && ['auto', 'ambient'].includes(session.type)) {
+        const previous = session.type;
+        session.type = 'playback';
+        previousSession = previous;
+      } else if (!on && previousSession !== null) {
+        if (session.type === 'playback') session.type = previousSession;
+        previousSession = null;
+      }
+    } catch (_) { /* 旧版 Safari 或内嵌浏览器仍可使用 Web Audio。 */ }
+  }
+
+  function dispose() {
+    silence();
+    if (ac) {
+      ac.onstatechange = null;
+      if (ac.state !== 'closed') ac.close().catch(function () {});
+    }
+    ac = master = noiseBuf = ambFilter = null;
+    for (const key of Object.keys(buses)) delete buses[key];
+    mediaSession(false);
+  }
+
+  function flushFeedback() {
+    if (!pending || !Sound.ctx()) return;
+    const { name, time } = pending;
+    pending = null;
+    if (performance.now() - time < 500) feedback(name);
+  }
+
+  function ensure(gesture = false) {
+    if (!audible() || !(activated || nav.userActivation?.isActive)) return null;
+    activated = true;
+    if (ac && ac.state === 'closed') dispose();
+    const fresh = !ac;
     if (!ac) {
       try {
         const AC = window.AudioContext || window.webkitAudioContext;
         if (!AC) return null;
+        mediaSession(true);
         ac = new AC();
+        ac.onstatechange = flushFeedback;
         const comp = ac.createDynamicsCompressor();
         comp.threshold.value = -18; comp.knee.value = 14; comp.ratio.value = 3;
         comp.attack.value = 0.006; comp.release.value = 0.21;
@@ -38,9 +84,21 @@
         noiseBuf = ac.createBuffer(1, ac.sampleRate * 4, ac.sampleRate);
         const d = noiseBuf.getChannelData(0);
         for (let i = 0; i < d.length; i++) d[i] = Math.random() * 2 - 1;
-      } catch (e) { if (ac) ac.close().catch(function () {}); ac = null; return null; }
+      } catch (e) { dispose(); return null; }
+    } else if (gesture) mediaSession(true);
+    const paused = ac.state === 'suspended' || ac.state === 'interrupted';
+    // WebKit 可能一直不兑现先前的 resume()，新手势不能等待旧 Promise。
+    if (paused) ac.resume().then(flushFeedback).catch(function () {});
+    if (gesture && (fresh || paused)) {
+      // 在同一次触摸回调中启动一帧零值采样。不能推迟到计时器或 await 后。
+      try {
+        const warmup = ac.createBufferSource();
+        warmup.buffer = ac.createBuffer(1, 1, ac.sampleRate);
+        warmup.connect(ac.destination);
+        warmup.onended = () => warmup.disconnect();
+        warmup.start(0);
+      } catch (_) { /* resume 仍然有效 */ }
     }
-    if (ac.state === 'suspended') ac.resume().catch(function () {});
     return ac;
   }
 
@@ -294,20 +352,41 @@
 
   function silence() {
     clearTimeout(clickTimer);
-    for (const p of active) p.stop(document.hidden || ac.state !== 'running');
+    pending = null;
+    for (const p of active) p.stop(true);
   }
-  window.addEventListener('pointerdown', ensure, true);
-  window.addEventListener('keydown', ensure, true);
-  document.addEventListener('visibilitychange', function () {
-    if (!ac) return;
-    if (document.hidden) {
-      silence();
-      ac.suspend().catch(function () {});
-    } else if (pref.enabled) ac.resume().catch(function () {});
-  });
+  function unlock(event) {
+    if (event.isTrusted === false || event.repeat || document.hidden || away) return;
+    if (event.type === 'pointerdown' && event.pointerType !== 'mouse') return;
+    activated = true;
+    if (!ac || ac.state !== 'running') ensure(true);
+  }
+  for (const type of ['pointerdown', 'pointerup', 'touchend', 'click', 'keydown']) {
+    window.addEventListener(type, unlock, { capture: true, passive: true });
+  }
+  function pauseAudio() {
+    silence();
+    const ctx = ac;
+    if (ctx && ctx.state !== 'closed') ctx.suspend().then(() => {
+      // 快速切回游戏或重新开声时，异步挂起可能比前台事件更晚完成。
+      if (ctx === ac && audible() && ctx.state === 'suspended') foreground();
+    }).catch(function () {});
+    mediaSession(false);
+  }
+  function foreground() {
+    if (!ac || !audible()) return;
+    mediaSession(true);
+    ensure();
+  }
+  document.addEventListener('visibilitychange', () => document.hidden ? pauseAudio() : foreground());
+  window.addEventListener('pagehide', () => { away = true; pauseAudio(); });
+  window.addEventListener('pageshow', () => { away = false; foreground(); });
 
   function feedback(name) {
-    if (!Sound.ctx()) return;
+    if (!Sound.ctx()) {
+      if (audible() && ac) pending = { name, time: performance.now() };
+      return;
+    }
     const now = performance.now();
     if (now - last[name] < 52) return;
     if (name === 'click' && now - lastAction < 50) return;
@@ -332,14 +411,24 @@
     get enabled() { return pref.enabled; },
     get volume() { return pref.volume; },
     play: function (name) {
-      if (!pref.volume || !Object.prototype.hasOwnProperty.call(SFX, name) || !ensure()) return;
+      if (!audible() || !Object.prototype.hasOwnProperty.call(SFX, name)) return;
+      if (!ac && !(nav.userActivation?.isActive && ensure(true))) return;
       // 文档在捕获阶段先收到普通点击，给具体操作优先权。
       clearTimeout(clickTimer);
       if (name === 'click') clickTimer = setTimeout(() => feedback(name), 18);
-      else if (ac.state === 'suspended') ac.resume().then(() => feedback(name)).catch(function () {});
       else feedback(name);
     },
-    ctx: function () { return pref.enabled && pref.volume && !document.hidden && ac && ac.state === 'running' ? ac : null; },
+    // 某些 iPad 从后台切回后仍报告 running，但音频时钟已经停止。
+    retry: function () {
+      if (!audible()) return false;
+      dispose();
+      activated = true;
+      if (!ensure(true)) return false;
+      lastAction = last.good = -Infinity;
+      Sound.play('good');
+      return true;
+    },
+    ctx: function () { return audible() && ac && ac.state === 'running' ? ac : null; },
     bus: function (name) { return buses[name] || buses.sfx; },
     noiseBuffer: function () { return noiseBuf; },
     cue: function (name, bus, pan, onEnded) {
@@ -351,13 +440,16 @@
     },
     setAmbFilter: function (hz) { if (ambFilter) ambFilter.frequency.setTargetAtTime(hz, ac.currentTime, 0.2); },
     setEnabled: function (on) {
+      if (pref.enabled === !!on) return;
       pref.enabled = !!on;
-      if (on) ensure(); else silence();
+      if (on) ensure(true); else pauseAudio();
       smooth(master, on ? pref.volume : 0);
     },
     setVolume: function (v) {
+      const muted = !pref.volume;
       pref.volume = Math.max(0, Math.min(1, v));
-      if (!pref.volume) silence();
+      if (!pref.volume) pauseAudio();
+      else if (muted) ensure(true);
       if (pref.enabled) smooth(master, pref.volume);
     },
     setTrainVolume: function (v) { pref.trainVol = Math.max(0, Math.min(1, v)); smooth(buses.train, pref.trainVol); },

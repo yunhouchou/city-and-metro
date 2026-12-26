@@ -2988,9 +2988,22 @@
       },
       audio: function () {
         volRows.length = 0;
+        const en = S.get('language') === 'en';
+        const retry = h('button', { class: 'btn', 'data-silent': '1', onclick: function () {
+          clearTimeout(previewTimer);
+          if (!S.get('sound')) return self.toast(en ? 'Turn sound on first.' : '请先启用声音', 'info');
+          if (!S.get('volume')) return self.toast(en ? 'Raise the master volume first.' : '请先调高总音量', 'info');
+          if (!CM.Sound.retry()) return self.toast(en ? 'Audio unavailable. Try Safari.' : '浏览器无法启动音频，请尝试用 Safari 打开', 'warn');
+          previewTimer = setTimeout(function () {
+            if (!retry.isConnected || !S.get('sound') || !S.get('volume') || document.hidden) return;
+            const ctx = CM.Sound.ctx();
+            if (!ctx || !ctx.currentTime) self.toast(en ? 'Audio is still paused. Tap to retry.' : '浏览器音频仍在暂停，请再点一次试听', 'warn');
+          }, 1200);
+        } }, ic('play', 14), en ? 'Restart & test' : '恢复并试听');
         return [group('声音'),
           row('sound', '启用声音', toggle('sound', function () { volRows.forEach(function (r) { r.classList.toggle('off', !S.get('sound')); }); })),
           volRow('volume', 'sound', '总音量', '界面音效与全部声音'),
+          row('sound', en ? 'Audio test' : '声音测试', retry, en ? 'If silent, check media volume and the audio output device.' : '若听不到提示音，请检查设备媒体音量和蓝牙输出'),
           volRow('trainVol', 'train', '列车音效', '列车行驶、进出站与车门提示；跟随列车时更突出'),
           volRow('ambVol', 'building', '城市环境音', '车流、人声、水面与鸟鸣，随镜头位置、城区和时段变化')];
       },
