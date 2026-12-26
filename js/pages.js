@@ -1703,6 +1703,13 @@
     el.appendChild(this.sec('dt-time', '时间与时段', '', function () {
       return h('div', { class: 'note' }, '1× 速度下一天约 ' + Math.round(CFG.time.secPerHour * 24) + ' 秒；早高峰 7–9 时、晚高峰 17–19 时，地铁 06:00–24:00 运营；工作日与周末分别模拟。暂停时也可以建设。');
     }));
+    if (g.annual) {
+      const lastYear = g.annual.years.at(-1);
+      el.appendChild(h('button', { class: 'ms-link annual-link', onclick: () => self.showAnnual() },
+        h('span', { class: 'ms-medal sm alt' }, ic('report', 18)),
+        h('div', { class: 'grow' }, h('b', null, '地铁年度报告'), h('small', null, lastYear ?
+          '最近一期 · ' + lastYear.y + ' 年，可翻阅往年和本年进度' : '查看本年进度，每年 12 月底归档')), ic('chev', 16)));
+    }
     // 历史发展阶段（v2.2）：独立的「发展阶段」页面（顶栏阶段标签同样可打开）
     const ev = CM.Eras && CM.Eras.view(g);
     if (ev) el.appendChild(h('button', { class: 'ms-link', onclick: function () { self.openPage('era', null, { root: true }); } },

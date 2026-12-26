@@ -669,6 +669,10 @@
       self.R._smC = null;
       self.refreshStationLayers();
     });
+    g.on('annualReady', function (r) {
+      if (!g.jumping && !g.econ.failed) self.toast(r.y + ' 年地铁年度报告已生成', 'good',
+        { label: '查看年报', fn: () => self.showAnnual(r.y) });
+    });
     g.on('month', function () { self.markUnsaved(); if (!g.jumping) { self.rerenderPage(); self.scheduleAutosave(); if (g.speed > 0) snd('month'); } });   // 跳月期间页面被推进卡片盖住，结束时统一刷新（v2.6）
     g.on('month', function () { if (CM.OpsAlerts) { try { CM.OpsAlerts.record(g); } catch (e) { console.error(e); } } });
     g.on('network', function () { self.updateOpsDock(); });
@@ -2667,6 +2671,7 @@
       h('hr'),
       g && CM.DATA.briefing ? item('briefing', '开局简报', function () { self.showBriefing(); }) : null,
       g ? item('book', '城市纪事', function () { self.openStats('milestones'); }) : null,
+      g?.annual ? item('report', '年度报告', function () { self.showAnnual(); }) : null,
       g ? item('book', '新手指南', function () { self.openPage('guide', null, { root: true }); }) : null,
       item('help', '操作说明', function () { self.openPage('help', null, { root: true }); }),
       item('megaphone', '更新公告', function () { self.showNews(); }),
@@ -3603,6 +3608,11 @@
     this.lastReport = r;
     if (months <= 1 && !r.failed) {
       this.closeScreen();
+      if (r.from[0] < r.to[0] && g.annual?.years.at(-1)?.y === r.from[0]) {
+        this.toast('已推进到 ' + r.to[0] + ' 年 1 月，' + r.from[0] + ' 年报已生成', 'good',
+          { label: '查看年报', fn: () => self.showAnnual(r.from[0]) });
+        this.rerenderPage(); return;
+      }
       const d = a.pop - r.before.pop;
       this.toast('已推进到 ' + r.to[0] + '年' + r.to[1] + '月：人口 ' + U.fmtPeople(a.pop) + '（' + (d >= 0 ? '+' : '−') + U.fmtPeople(Math.abs(d)) + '），地铁分担率 ' + U.fmtPct(a.share) + (g.econ.isFree() ? '' : '，资金 ' + U.fmtMoney(a.funds)), 'good', { label: '查看报告', fn: function () { self.showReport(r); } });
       this.rerenderPage();
@@ -3757,7 +3767,10 @@
           h('div', { class: 'jr-when' }, h('b', null, date(r.from)), ic('arrowR', 12), h('b', null, date(r.to)), span ? h('span', { class: 'jr-span' }, span) : null)),
         h('button', { class: 'iconbtn', 'data-tip': '关闭', 'data-key': 'Esc', onclick: function () { self.closeScreen(); } }, ic('close'))),
       h('div', { class: 'jr-scroll' }, failBox, hero, pills.length ? h('div', { class: 'jr-pills' }, pills) : null, h('div', { class: 'jr-tlw' }, tl, legend), parts),
-      h('div', { class: 'modal-actions' }, h('button', { class: 'btn', onclick: function () { self.closeScreen(); self.openStats(); } }, ic('chart'), '查看统计'), h('button', { class: 'btn primary', onclick: function () { self.closeScreen(); } }, '继续')));
+      h('div', { class: 'modal-actions' },
+        r.from[0] < r.to[0] && g.annual?.years.some(o => o.y === r.to[0] - 1) ?
+          h('button', { class: 'btn ar-jump', onclick: () => self.showAnnual(r.to[0] - 1, () => self.showReport(r)) }, ic('report'), '年度报告') : null,
+        h('button', { class: 'btn', onclick: function () { self.closeScreen(); self.openStats(); } }, ic('chart'), '查看统计'), h('button', { class: 'btn primary', onclick: function () { self.closeScreen(); } }, '继续')));
     this.openScreen(card, function () { self.closeScreen(); });
   };
   UI.prototype.showSettlementError = function () {

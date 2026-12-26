@@ -806,22 +806,35 @@
   // ======================== 线路与车站收支（v3.0 玩家建议：地铁芯「财务」栏） ========================
   // 估算口径（每月，万）：票款按乘客公里分到各线路、按进站人次 × 全网平均票价分到各车站；列车运营费按各路线的车厢公里分摊（车型系数按 1 计）；
   // 车站运营费按规模，换乘站在各线路间平分；商业收入与成本取车站商业开发（TOD）。改名和商业升级会即时修改正式车站。
-  const Finance = { _c: null };
-  Finance.compute = function (g) {
-    const m = g.model, net = m.net, C = net ? net.C : null, day = m.dailyStale ? null : m.daily, sd = m.dailyStale ? null : m.stDaily, ui = CM.ui;
-    const key = g.ym() + ':' + (C ? m.cycles : 0) + ':' + g.netVersion;
-    const cached = Finance._c;
-    if (cached && cached.ready && cached.key === key && cached.C === C && cached.day === day && cached.sd === sd && cached.stations.every(function (row) {
+  const Finance = { _c: null }, dailyFinance = new WeakMap();
+  Finance.compute = function (g) { return financeReport(g, Finance, '_c'); };
+  // 年报按实际日型结算，工作日与周末的结果各缓存一份。交通汇总更新时替换，不改动之前交给日结的结果。
+  Finance.forDay = function (g, dt) {
+    let cache = dailyFinance.get(g);
+    if (!cache) { cache = {}; dailyFinance.set(g, cache); }
+    return financeReport(g, cache, dt === 'we' ? 'we' : 'wd');
+  };
+  function financeReport(g, cache, slot) {
+    const type = slot === '_c' ? null : slot;
+    const m = g.model, net = m.net, C = net?.C, days = type ? 1 : 30.4;
+    const day = m.dailyStale ? null : type ? m.dailyFor(type) : m.daily;
+    const sd = m.dailyStale ? null : type === 'wd' ? m.stDailyWk : type === 'we' ? m.stDailyWe : m.stDaily;
+    const cross = type && day?.ready && CM.CityLink ? CM.CityLink.dayIncome(g, type) : 0;
+    const key = g.ym() + ':' + (C ? m.cycles : 0) + ':' + g.netVersion + ':' + (g.fleet?.ver || 0) + ':' + cross;
+    const cached = cache[slot];
+    if (cached && cached.ready && cached.key === key && cached.C === C && cached.day === day && cached.sd === sd &&
+        (!type || cached.lines.every(row => row.L.name === g.net.lines[row.lid]?.name && row.L.color === g.net.lines[row.lid]?.color)) &&
+        cached.stations.every(function (row) {
       const s = g.net.stations[row.id];
       return s && s.name === row.name && s.size === row.size && (s.tod || 0) === row.lv;
     })) return cached;
     const out = { key: key, C: C, day: day, sd: sd, ready: false, lines: [], stations: [], tot: { fare: 0, com: 0, train: 0, station: 0, todCost: 0 } };
-    Finance._c = out;
-    if (!C || !day || !sd || !ui) return out;
+    cache[slot] = out;
+    if (!C || !day || !sd || (type && !day.ready)) return out;
     const oi = g.econ.opsIndex(g.clock.y), avgFare = day.avgFare || 0, W = CFG.trips.weekWeights, plan = m.fleetOf ? m.fleetOf(net) : null;
     // 各路线的乘客公里与车厢公里（工作日、周末按周权重）
     const pkm = new Float64Array(net.R), ckm = new Float64Array(net.R);
-    for (const [dt, w] of [['wd', W.wd], ['we', W.we]]) {
+    for (const [dt, w] of (type ? [[type, 1]] : [['wd', W.wd], ['we', W.we]])) {
       const res = m.resultsFor(dt); if (!res) continue;
       for (let p = 0; p < 4; p++) {
         const P = res.per[p]; if (!P || !P.load || P.load.length !== net.nE) continue;
@@ -831,21 +844,25 @@
           let s = 0; for (let q = 0; q < re.length; q++) s += (P.load[re[q]] || 0) * net.eKm[re[q]];
           pkm[r] += s * hh * w;
           const fd = P.freqDir && P.freqDir.length === 2 * net.R ? P.freqDir[2 * r] + P.freqDir[2 * r + 1] : 2 * (P.freq[r] || 0);
-          ckm[r] += fd * (rt.lenM / 1000) * (fp ? fp.cars : rt.cars) * (p === 3 ? 5 : hh) * w;
+          // 年报和实际日结一样按车型加权；原财务面板仍按标准车型估算。
+          ckm[r] += fd * (rt.lenM / 1000) * (fp ? fp.cars : rt.cars) * (p === 3 ? 5 : hh) * w * (type ? fp?.opsF ?? 1 : 1);
         }
       }
     }
     let pkmT = 0, ckmT = 0; for (let r = 0; r < net.R; r++) { pkmT += pkm[r]; ckmT += ckm[r]; }
-    const fareM = (day.fare || 0) / 10000 * 30.4, trainM = ckmT * CFG.ops.carKmCost * oi * 30.4;
+    const fareTotal = ((day.fare || 0) + cross) / 10000 * days, trainTotal = ckmT * CFG.ops.carKmCost * oi * days;
     // 车站
     const byId = new Map(), stationCosts = [];
-    out.tot.station = g.econ.stationDailyOps(C, g.clock.y, stationCosts) * 30.4;
+    out.tot.station = g.econ.stationDailyOps(C, g.clock.y, stationCosts) * days;
     C.stations.forEach(function (st, k) {
       if (!C.serviced[k]) return;
       const s = g.net.stations[st.id]; if (!s) return;
-      const I = ui.todInfo(st.id), lv = s.tod || 0, nL = Math.max(1, C.stationLines[k].size);
-      const fare = (sd.inn[k] || 0) * avgFare * 30.4 / 10000, com = I && lv ? I.month(lv) : 0, ops = stationCosts[k] * 30.4, todCost = I && lv ? I.cost(lv) : 0;
-      const row = { id: st.id, name: s.name, size: s.size, lines: Array.from(C.stationLines[k]), flow: (sd.inn[k] || 0) + (sd.out[k] || 0) + (sd.xfer[k] || 0), inn: sd.inn[k] || 0, lv: lv, fare: fare, com: com, ops: ops, todCost: todCost, net: fare + com - ops - todCost, nL: nL };
+      const lv = s.tod || 0, nL = Math.max(1, C.stationLines[k].size), hub = nL >= 2;
+      const flow = (sd.inn[k] || 0) + (sd.out[k] || 0) + (sd.xfer[k] || 0);
+      const fare = (sd.inn[k] || 0) * avgFare * days / 10000, ops = stationCosts[k] * days;
+      const com = lv ? TOD.stationDaily(lv, flow, hub, g.clock.y, g) * days : 0;
+      const todCost = lv ? TOD.stationCost(lv, g.clock.y, s.size, hub) * days : 0;
+      const row = { id: st.id, name: s.name, size: s.size, lines: Array.from(C.stationLines[k]), flow, inn: sd.inn[k] || 0, lv: lv, fare: fare, com: com, ops: ops, todCost: todCost, net: fare + com - ops - todCost, nL: nL };
       out.stations.push(row); byId.set(st.id, row);
       out.tot.com += com; out.tot.todCost += todCost;
     });
@@ -860,13 +877,13 @@
     lines.forEach(function (L) {
       if (!L.L) return;
       let st = 0, com = 0, todCost = 0; L.stations.forEach(function (sid) { const s = byId.get(sid); if (s) { st += s.ops / s.nL; com += s.com / s.nL; todCost += s.todCost / s.nL; } });
-      const fare = pkmT > 0 ? fareM * L.pkm / pkmT : 0, train = ckmT > 0 ? trainM * L.ckm / ckmT : 0;
-      out.lines.push({ lid: L.lid, L: L.L, riders: L.riders, nst: L.stations.size, fare: fare, train: train, station: st, com: com, todCost: todCost, cost: train + st + todCost, net: fare + com - train - st - todCost, rec: train + st > 0 ? fare / (train + st) : 0 });
+      const fare = pkmT > 0 ? fareTotal * L.pkm / pkmT : 0, train = ckmT > 0 ? trainTotal * L.ckm / ckmT : 0;
+      out.lines.push({ lid: L.lid, L: type ? { ...L.L } : L.L, riders: L.riders, nst: L.stations.size, fare: fare, train: train, station: st, com: com, todCost: todCost, cost: train + st + todCost, net: fare + com - train - st - todCost, rec: train + st > 0 ? fare / (train + st) : 0 });
     });
-    out.tot.fare = fareM; out.tot.train = trainM;
+    out.tot.fare = fareTotal; out.tot.train = trainTotal;
     out.ready = true;
     return out;
-  };
+  }
   CM.Finance = Finance;
 
   // 网络连通分量（线路 + 站外换乘）

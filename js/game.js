@@ -102,6 +102,7 @@
       if (CM.BgNet) CM.BgNet.noteBase(g);
       if (CM.Eras) CM.Eras.ensureBases(g);   // 城市发展对比基准：本局开始规划时（v2.2 阶段可视化）
       if (CM.Milestones) CM.Milestones.onStart(g);
+      if (CM.Annual) CM.Annual.init(g);
       complete=true;
       return g;
     } finally {
@@ -377,9 +378,11 @@
       const notices = this._settlementEvents = [];
       const model = this.model, previousSync = model.syncSolve;
       if (attempt) model.syncSolve = true;
-      let committed = false, error;
+      let committed = false, error, sample;
       try {
         if (resetMinute) this.clock.minute = 0;
+        // 保留当天已算好的客流，月初刷新会替换这些结果。只在日结成功后累计。
+        if (CM.Annual) sample = CM.Annual.capture(this);
         const crossed = this.endDay();
         if (crossed !== monthEnd) throw new Error('日结日期未正确推进');
         if (crossed) {
@@ -397,6 +400,7 @@
       }
 
       if (committed) {
+        if (sample) CM.Annual.commit(this, sample);
         // 跨月账目（含到期本息）通过校验后才动正式车站，避免重试时留下未扣款的升级。
         if (monthEnd && this.econ.todAuto?.enabled) {
           const batch = CM.TOD.runAuto(this);
@@ -1384,6 +1388,7 @@
       opsNote: this.opsNote || undefined,   // 地铁芯的过载提醒：持续月数与静默期（v2.5）
       events: this.events.slice(-300),
       history: this.history.slice(-1200),
+      annual: this.annual || undefined,
       netGone: this.netGone || undefined,   // 成长回放：拆除与线路改归的历史，旧档可缺省
       xlNoted: this.xlNoted || undefined, cityReview: this.cityReview || undefined, foresight: this.foresight || undefined,
       digs: this.digs || undefined, finds: this.finds || undefined,
@@ -1637,6 +1642,7 @@
         if (g.backupFailed) notes.push('原存档备份未能写入，本次不会自动保存');
         g.upgradeNote = [g.upgradeNote, ...notes].filter(Boolean).join('；');
       }
+      if (CM.Annual) CM.Annual.init(g, s.annual);
       complete = true;
       return g;
     } finally {
