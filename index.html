@@ -139,6 +139,7 @@
   <script src="js/citylink.js"></script>
   <script src="js/simplan.js"></script>
   <script src="js/game.js"></script>
+  <script src="js/build-batch.js"></script>
   <script src="js/milestones.js"></script>
   <script src="js/sim-stamp.js"></script>
   <script src="js/traffic-cache.js"></script>
@@ -298,15 +299,17 @@
     // 先并发下载，再按依赖顺序执行。网络错误只重试缺失的文件，避免后续模块在依赖缺失时运行。
     // GitHub Pages 直接发布源码。样式和脚本按内容更新版本，避免 Safari 混用新旧模块。
     const versions = {
-      'css/style.css': '58b5153d2c3cc4f6',
+      'css/style.css': '63160d2246734df2',
+      'js/build-batch.js': '721fcb57bc24e068',
+      'js/game.js': 'c98b567d6ddbf419',
       'js/pages.js': 'b27cf30a9cdff2dc',
       'js/render.js': '2966414be5a8f47d',
-      'js/screens.js': '61820bd3399c0011',
+      'js/screens.js': 'c291453f3a7b7d83',
+      'js/sim-stamp.js': '29fa169f9b6bc86b',
       'js/sim.js': '843026c93088e854',
-      'js/sim-stamp.js': '7af020896d3c84ab',
       'js/sound.js': '1c4301e2a992cc9a',
-      'js/tools.js': 'd633680c08c218da',
-      'js/ui.js': 'b3bd2ea55d0f1057',
+      'js/tools.js': '23220575aecb4c3c',
+      'js/ui.js': 'bc4ef9d65dfb39a6',
       'js/zone-od.js': '46e9f5b6e4d1e6d5'
     };
     const versioned = src => versions[src] ? src + '?v=' + versions[src] : src;
