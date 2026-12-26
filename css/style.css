@@ -3291,6 +3291,38 @@ body.cinema #immExit { top: max(12px, env(safe-area-inset-top)); right: max(12px
 .road-flows .seg-ctl button { flex: 1; display: inline-flex; align-items: center; justify-content: center; gap: 4px; min-height: 32px; min-width: 0; padding: 3px 5px; }
 .road-flows .seg-ctl i { width: 9px; height: 9px; border-radius: 50%; }
 .road-flows .btn { min-height: 36px; min-width: 36px; padding: 6px; }
+
+/* 交通小区出行去向。编号与地图一致，条长按本组最大人次归一化。 */
+.zone-od-guide { display: flex; align-items: center; gap: 6px; margin-bottom: 9px; color: var(--accent); font-weight: 600; }
+.btn.zone-od-open { width: 100%; min-height: 40px; margin: 0 0 14px; gap: 9px; }
+.zone-od { --od: #087f80; display: grid; grid-template-columns: minmax(0,1fr); gap: 9px; }
+.zone-od[data-mode="car"] { --od: #c35318; }
+.zone-od[data-mode="metro"] { --od: #245dce; }
+.zone-od .btn.sm { min-height: 34px; padding: 4px 8px; }
+.zone-od-origin { display: flex; align-items: baseline; gap: 8px; padding: 2px 0; }
+.zone-od-origin b { font-size: 15px; overflow-wrap: anywhere; }
+.zone-od-origin span { flex: none; font-size: 12px; }
+.zone-od .seg-ctl { display: grid; grid-template-columns: repeat(3,1fr); }
+.zone-od .seg-ctl button { min-height: 36px; padding: 4px; justify-content: center; }
+.zone-od .seg-ctl button.on { background: var(--od); color: #fff; }
+.zone-od-summary { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 5px; background: var(--surface-2); padding: 9px 12px; border-radius: 10px; font-size: 12px; }
+.zone-od-summary strong { font-size: 23px; letter-spacing: -.4px; }
+.zone-od-period { display: block; margin-top: 3px; font-weight: 600; }
+.zone-od-heading { margin-top: 4px; padding: 0 5px; }
+.zone-od-heading span { font-size: 11px; }
+.zone-od-list { display: grid; grid-template-columns: minmax(0, 1fr); gap: 2px; }
+.zone-od-row { display: grid; width: 100%; grid-template-columns: 23px minmax(0,1fr) auto 15px; align-items: center; gap: 6px 9px; min-height: 54px; text-align: left; padding: 6px 7px; border-radius: 9px; border: 1px solid transparent; background: transparent; cursor: pointer; }
+.zone-od-row:hover { background: var(--hover); }
+.zone-od-row[aria-pressed="true"] { background: var(--surface-solid); border-color: var(--od); }
+.zone-od-rank { display: grid; place-items: center; border-radius: 50%; width: 23px; height: 23px; font-size: 12px; line-height: 1; color: #fff; background: var(--od); }
+.zone-od-place { min-width: 0; overflow-wrap: anywhere; }
+.zone-od-row small { display: block; color: var(--muted); font-size: 11px; line-height: 1.4; }
+.zone-od-value { text-align: right; font-size: 14px; }
+.zone-od-row > .ico { color: var(--muted); }
+.zone-od-row > i { grid-column: 2 / 4; height: 3px; border-radius: 3px; background: var(--line); }
+.zone-od-row > i > i { display: block; min-width: 2px; height: 100%; background: var(--od); border-radius: inherit; }
+.zone-od-empty { display: grid; justify-items: center; gap: 10px; text-align: center; padding: 22px 8px; color: var(--muted); }
+.zone-od-note { padding-top: 8px; border-top: 1px solid var(--line); }
 @media (orientation: portrait) and (max-width: 760px) {
   #app #rightPanel:has(.road-flows) { max-height: min(calc(32dvh / var(--uiz, 1)), calc((var(--mobile-controls-top, 100dvh) - var(--mobile-hud-bottom, 110px) - 16px) / var(--uiz, 1))); }
 }
