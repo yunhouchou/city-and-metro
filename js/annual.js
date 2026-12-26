@@ -6,13 +6,13 @@
   const label = v => typeof v === 'string' ? v.slice(0, 96) : '';
   const own = (table, key) => Object.hasOwn(table, key) ? table[key] : undefined;
   const yearDays = y => 337 + U.daysInMonth(y, 2);
-  const fields = ['fare','commerce','ops','todCost','ppp','pppOut','interest','penalty','grant','reward','construction','principal'];
+  const fields = ['fare','civicDiscount','civicSub','peakGrant','commerce','ops','todCost','ppp','pppOut','interest','penalty','grant','reward','construction','principal'];
   function addLedger(sum, row, sign = 1) {
     for (const key of fields) sum[key] = number(sum[key]) + sign * number(row[key]);
     return sum;
   }
   function netIncome(f) {
-    return f.fare + f.commerce + f.ppp - f.pppOut - f.ops - f.todCost - f.interest - f.penalty;
+    return f.fare + f.civicSub + f.commerce + f.ppp - f.pppOut - f.ops - f.todCost - f.interest - f.penalty;
   }
   function regions(city) {
     const rows = city.regions.map(r => ({ id: r.id, name: r.name, skip: r.scenic || r.empty, pop: 0, jobs: 0 }));

@@ -86,12 +86,15 @@
     const p = val('ppp') - val('pppOut'), cost = val('interest') + val('penalty');
     const items = [['票款收入', val('fare')], ['车站商业收入', val('commerce')], ['政府合同净收支', p],
       ['列车与车站运营费', -val('ops')], ['商业运营与维护费', -val('todCost')], ['利息与逾期费', -cost]];
+    if (val('civicDiscount') || val('civicSub')) items.splice(1, 0, ['惠民票价补贴', val('civicSub')]);
     const max = Math.max(1, ...items.map(o => Math.abs(o[1])));
     return h('div', null, h('div', { class: 'ar-profit' }, h('b', null, '年度净利润'), h('strong', null, cash(r, r.profit))),
       items.map(([name,v]) => h('div', { class: 'ar-fin-row' }, h('span', null, name),
         h('div', null, h('i', { style: { width: (100 * Math.abs(v) / max) + '%' }, class: v < 0 ? 'out' : '' })),
         h('b', null, (v > 0 ? '+' : '') + cash(r, v)))),
-      note('按实际账本收付汇总。政府拨款、任务奖励、建设投入、列车出售和借还本金不计入净利润。自由建造按模拟收支展示。'));
+      note(val('civicDiscount') ? '票款已扣除惠民让利 ' + cash(r, val('civicDiscount')) + '，票价补贴按月底到账金额计入利润。' : '',
+        val('peakGrant') ? '早高峰疏运购车补贴 ' + cash(r, val('peakGrant')) + ' 已计入政府拨款。' : '',
+        '按实际账本收付汇总。政府拨款、任务奖励、建设投入、列车出售和借还本金不计入净利润。自由建造按模拟收支展示。'));
   }
   function awards(r) {
     const data = [
@@ -107,7 +110,7 @@
       return h('div', { class: 'ar-award' + (ok ? '' : ' empty') },
         h('span', null, ic(icon, 21)), h('div', null, h('small', null, title), h('b', null, ok ? a.name : dash),
           h('div', null, ok ? fmt(a.value) : r.legacy ? '历史明细缺失' : empty)));
-    })), note('线路客流按运营日平均上车人次评选。票款按乘客公里分摊，扣除列车、车站费用并计入车站商业净收益。新线按首次新建运营年度评选。'));
+    })), note('线路客流按运营日平均上车人次评选。实收票款与惠民票价补贴按乘客公里分摊，扣除列车、车站费用并计入车站商业净收益。新线按首次新建运营年度评选。'));
   }
 
   CM.UI.prototype.showAnnual = function (year, back) {

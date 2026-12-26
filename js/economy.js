@@ -4,13 +4,15 @@
   const U = CM.U, CFG = CM.CFG, D = CM.DATA;
 
   // 月度账本。科目严格区分：
-  //   财政收入 grant 拨款 · fare 票款 · reward 任务奖励
+  //   财政收入 grant 拨款（含早高峰购车补贴 peakGrant）· fare 实收票款 · civicSub 惠民票价补贴 · reward 任务奖励
+  //   备查 civicDiscount 累计票价让利 · civicDue 累计应补票款（月底到账后仍保留）
   //   融资到账 bond（债券募集，进入建设专项资金，不算收入）
   //   建设支出 construction · demolition · upgrade · relocation（其中 capexUse 为专项资金支付的部分）
   //   运营成本 ops · 利息 interest · 本金偿还 principal · 逾期费用 penalty
   //   v2.5：车站商业（TOD）运营成本 todCost · 政府合同收入 ppp（建设补助、可用性付费、客流保底、退还保证金）· 合同支出 pppOut（保证金、地价、超额分成、违约金）
   function blankMonth(y, m, funds, capex) {
-    return { y: y, m: m, start: funds, grant: 0, fare: 0, construction: 0, demolition: 0, upgrade: 0, relocation: 0, ops: 0, reward: 0,
+    return { y: y, m: m, start: funds, grant: 0, fare: 0, civicDiscount: 0, civicDue: 0, civicSub: 0, peakGrant: 0,
+      construction: 0, demolition: 0, upgrade: 0, relocation: 0, ops: 0, reward: 0,
       bond: 0, interest: 0, principal: 0, penalty: 0, capexUse: 0, capexStart: capex || 0, days: 0, wdDays: 0, weDays: 0, end: funds, commerce: 0, todCost: 0, ppp: 0, pppOut: 0, fleetSale: 0 };
   }
   const BUILD_KINDS = ['construction', 'demolition', 'upgrade', 'relocation'];
@@ -48,7 +50,7 @@
   CM.Economy = Economy;
   // 财政收入不含借款。运营补贴和跨境附加费已分别计入拨款与票款。
   Economy.incomeOf = function (row) {
-    return (row.grant || 0) + (row.fare || 0) + (row.reward || 0) + (row.commerce || 0) + (row.ppp || 0) + (row.fleetSale || 0);
+    return (row.grant || 0) + (row.fare || 0) + (row.civicSub || 0) + (row.reward || 0) + (row.commerce || 0) + (row.ppp || 0) + (row.fleetSale || 0);
   };
   Economy.opsOf = function (row) { return (row.ops || 0) + (row.todCost || 0); };
 
@@ -219,9 +221,24 @@
 
   // 每日结算：票款与运营费用，按当天的日类型（工作日 / 周末）的模拟结果逐日累计（v1.9 起；之前按典型工作日）
   // cross：当天的跨境附加费（元，v2.7），计入票款，并单独记一笔供账目显示
-  Economy.prototype.day = function (daily, compiled, year, dt, cross, weights) {
+  // 民意回应按实际实施日累计，优惠只冲减地铁票款，跨境附加费不打折。
+  function civicMemo(e, key, amount, weights) {
+    e.cur[key] += amount;
+    if (e.cityAccounts) CM.Guangfo.booking(e, key, amount, null, weights);
+  }
+  Economy.prototype.day = function (daily, compiled, year, dt, cross, weights, civic) {
     const crossWan = daily && daily.ready && cross > 0 ? cross / 10000 : 0;
-    const fareWan = daily && daily.ready ? daily.fare / 10000 + crossWan : 0;
+    const base = daily && daily.ready ? daily.fare / 10000 : 0;
+    const discount = validAmount(civic?.discount) ? Math.min(base, civic.discount) : 0;
+    const fareWan = base - discount + crossWan;
+    if (discount > 0) {
+      civicMemo(this, 'civicDiscount', discount, weights?.fare);
+      if (validAmount(civic.subsidy)) civicMemo(this, 'civicDue', Math.min(discount, civic.subsidy), weights?.fare);
+    }
+    if (validAmount(civic?.peakGrant) && civic.peakGrant > 0) {
+      this.income('grant', civic.peakGrant, civic.peakAccount);
+      civicMemo(this, 'peakGrant', civic.peakGrant, civic.peakAccount);
+    }
     if (crossWan) this.cur.crossFee = (this.cur.crossFee || 0) + crossWan;
     const ops = this.dailyOps(daily, compiled, year);
     this.income('fare', fareWan, weights?.fare);
@@ -307,7 +324,7 @@
       const parts = this.cityAccounts && CM.Guangfo.grants(this, y, m, this.baseGrantFor(y, m));
       const v = parts ? parts.gz + parts.fs : this.grantFor(y, m); this.income('grant', v, parts || null); this.log('grant', v, 'gen', '政府拨款', { y: y, m: m, d: 1 });
       const prev = this.cityAccounts?.ledger.at(-1), f = Economy.opsSubRate() * this.fiscalFactor();
-      const subsidy = prev ? { gz: Math.max(0, prev.gz.ops - prev.gz.fare) * f, fs: Math.max(0, prev.fs.ops - prev.fs.fare) * f } : null;
+      const subsidy = prev ? { gz: opsGap(prev.gz) * f, fs: opsGap(prev.fs) * f } : null;
       const sub = subsidy ? subsidy.gz + subsidy.fs : this.opsSubsidy();
       if (sub > 0) { this.income('grant', sub, subsidy); this.cur.opsSub = sub; this.log('grant', sub, 'gen', '运营补贴（上月运营缺口的 ' + U.fmtPct(Economy.opsSubRate(), 0) + '）', { y: y, m: m, d: 1 }); }
     }
@@ -339,10 +356,12 @@
   // 上月票款抵不了运营费用（列车运行与车站，不含车站商业）时，政府按财力系数补上缺口的一部分（默认一半），随月初拨款发放。
   // 只补一半：客流差的线路仍然亏钱，提高客流和票款覆盖率依然有回报；线网小、票款够用时几乎没有补贴
   Economy.opsSubRate = function () { const k = CFG.economy.opsSubsidy; return k != null ? U.clamp(+k || 0, 0, 1) : 0.5; };
+  // 已获得政府票价补偿的部分不能再申请运营缺口补贴。
+  const opsGap = row => Math.max(0, (row.ops || 0) - (row.fare || 0) - (row.civicSub || 0));
   Economy.prototype.opsSubsidy = function () {
     const k = Economy.opsSubRate(), L = this.ledger[this.ledger.length - 1];
     if (!(k > 0) || !L) return 0;
-    const gap = (L.ops || 0) - (L.fare || 0);
+    const gap = opsGap(L);
     return gap > MONEY_EPS ? gap * k * this.fiscalFactor() * (this.cur ? this.idleFactor(this.cur.y, this.cur.m) : 1) : 0;
   };
   Economy.prototype.startMonth = function (y, m) { this.openMonth(y, m); this.payGrant(y, m); };
@@ -368,14 +387,22 @@
   };
 
   Economy.prototype.closeMonth = function () {
+    // 封账前按整月累计应补结清，早于余额检查和年报归档。广佛沿用各日让利所属城市。
+    const due = this.cur.civicDue - this.cur.civicSub;
+    if (due > 0) {
+      const by = this.cityAccounts?.cur;
+      this.income('civicSub', due, by && { gz: by.gz.civicDue, fs: by.fs.civicDue });
+    }
     if (this.cityAccounts) CM.Guangfo.closeMonth(this);
     this.cur.end = this.funds;
     this.cur.capexEnd = this.capex;
     this.cur.debtEnd = this.debtTotal();
     this.cur.overdueEnd = this.overdue;
-    // 票款与运营费用逐日结算，在流水中按月汇总为两条
+    // 票款、运营费用和民意补贴均按月汇总显示。
     if (!this.isFree()) {
       const c = this.cur, when = { y: c.y, m: c.m, d: U.daysInMonth(c.y, c.m) };
+      if (c.civicSub > 0) this.log('civicSub', c.civicSub, 'gen', '惠民票价补贴（本月让利 ' + U.fmtMoney(c.civicDiscount) + '）', when);
+      if (c.peakGrant > 0) this.log('grant', c.peakGrant, 'gen', '早高峰疏运购车补贴', when);
       if (c.fare > 0.5) this.log('fare', c.fare, 'gen', '本月票款（' + c.days + ' 天' + (c.wdDays || c.weDays ? '：' + (c.wdDays || 0) + ' 个工作日、' + (c.weDays || 0) + ' 个周末日' : '') + '）', when);
       if (c.commerce > 0.5) this.log('commerce', c.commerce, 'gen', '本月车站商业收入（广告与租金）', when);
       if (c.todCost > 0.5) this.log('ops', -c.todCost, 'gen', '本月车站商业运营与维护成本', when);
@@ -400,6 +427,7 @@
     const burden = daily.metro > 1 ? daily.avgFare / (vot * 0.35) : 0;
     f.push({ label: '票价负担（平均 ' + U.cur(daily.avgFare).toFixed(U.cur(daily.avgFare) < 10 ? 2 : 1) + ' ' + CFG.money.unit + '）', v: -9 * U.clamp((burden - 1) / 2, 0, 1) });
     f.push({ label: '车厢拥挤（周平均超载客公里 ' + U.fmtPct(daily.crowdShare, 0) + '）', v: -9 * U.clamp(daily.crowdShare / 0.25, 0, 1) });
+    if (Number.isFinite(opts?.civic) && opts.civic > 0) f.push({ label: '民意回应', v: opts.civic });
     const ym = U.ymIndex(y, m);
     for (const md of this.mods) if (md.kind === 'sat' && md.until >= ym) f.push({ label: md.reason, v: md.delta });
     // 历史事件的满意度效果（v2.2，如大型国际活动），按时间计算
@@ -486,7 +514,7 @@
   };
 
   // ======================== 资金流水 ========================
-  // kind：grant / fare / ops / reward / build / bond / interest / principal / penalty / overdue / repay；acct：gen 一般资金、capex 建设专项资金
+  // kind：grant / fare / civicSub / ops / reward / build / bond / interest / principal / penalty / overdue / repay；acct：gen 一般资金、capex 建设专项资金
   Economy.prototype.log = function (kind, amount, acct, note, when) {
     if (this.isFree()) return;
     const w = when || this._now || { y: this.cur.y, m: this.cur.m, d: 1 };
@@ -763,7 +791,7 @@
       if (seq) e.bondSeq = Math.max(e.bondSeq, Number(seq[1]) + 1);
     }
     // 旧存档的账本没有新科目：补零，保证收支汇总不出现 NaN
-    for (const r of e.ledger.concat([e.cur])) for (const k of ['bond', 'interest', 'principal', 'penalty', 'capexUse', 'commerce', 'todCost', 'ppp', 'pppOut', 'fleetSale']) if (r[k] == null) r[k] = 0;
+    for (const r of e.ledger.concat([e.cur])) for (const k of ['bond', 'interest', 'principal', 'penalty', 'capexUse', 'commerce', 'todCost', 'ppp', 'pppOut', 'fleetSale', 'civicDiscount', 'civicDue', 'civicSub', 'peakGrant']) if (r[k] == null) r[k] = 0;
     return e;
   };
   // 票价（v2.1 第二轮）：统一票价 { mode: 'flat', flat } 或按里程计费 { mode: 'dist', flat 起步价, km0 起步里程, step 每段公里, inc 每段加价, cap 封顶（0 不封顶） }。
@@ -820,7 +848,9 @@
     const day = m.dailyStale ? null : type ? m.dailyFor(type) : m.daily;
     const sd = m.dailyStale ? null : type === 'wd' ? m.stDailyWk : type === 'we' ? m.stDailyWe : m.stDaily;
     const cross = type && day?.ready && CM.CityLink ? CM.CityLink.dayIncome(g, type) : 0;
-    const key = g.ym() + ':' + (C ? m.cycles : 0) + ':' + g.netVersion + ':' + (g.fleet?.ver || 0) + ':' + cross;
+    const civic = day?.ready && CM.Civic ? (type ? CM.Civic.forDay(g, type, day) : CM.Civic.average(g)) : null;
+    const discount = civic?.discount || 0, subsidy = civic?.subsidy || 0;
+    const key = g.ym() + ':' + (C ? m.cycles : 0) + ':' + g.netVersion + ':' + (g.fleet?.ver || 0) + ':' + cross + ':' + discount + ':' + subsidy;
     const cached = cache[slot];
     if (cached && cached.ready && cached.key === key && cached.C === C && cached.day === day && cached.sd === sd &&
         (!type || cached.lines.every(row => row.L.name === g.net.lines[row.lid]?.name && row.L.color === g.net.lines[row.lid]?.color)) &&
@@ -828,7 +858,7 @@
       const s = g.net.stations[row.id];
       return s && s.name === row.name && s.size === row.size && (s.tod || 0) === row.lv;
     })) return cached;
-    const out = { key: key, C: C, day: day, sd: sd, ready: false, lines: [], stations: [], tot: { fare: 0, com: 0, train: 0, station: 0, todCost: 0 } };
+    const out = { key: key, C: C, day: day, sd: sd, ready: false, lines: [], stations: [], tot: { fare: 0, civicSub: 0, com: 0, train: 0, station: 0, todCost: 0 } };
     cache[slot] = out;
     if (!C || !day || !sd || (type && !day.ready)) return out;
     const oi = g.econ.opsIndex(g.clock.y), avgFare = day.avgFare || 0, W = CFG.trips.weekWeights, plan = m.fleetOf ? m.fleetOf(net) : null;
@@ -850,7 +880,9 @@
       }
     }
     let pkmT = 0, ckmT = 0; for (let r = 0; r < net.R; r++) { pkmT += pkm[r]; ckmT += ckm[r]; }
-    const fareTotal = ((day.fare || 0) + cross) / 10000 * days, trainTotal = ckmT * CFG.ops.carKmCost * oi * days;
+    // 票补与让利同权分摊，票款覆盖率只看实收，运营盈亏再计入票补。
+    const fareTotal = (((day.fare || 0) + cross) / 10000 - discount) * days, trainTotal = ckmT * CFG.ops.carKmCost * oi * days;
+    const subTotal = subsidy * days, fareBase = (day.fare || 0) / 10000;
     // 车站
     const byId = new Map(), stationCosts = [];
     out.tot.station = g.econ.stationDailyOps(C, g.clock.y, stationCosts) * days;
@@ -859,10 +891,12 @@
       const s = g.net.stations[st.id]; if (!s) return;
       const lv = s.tod || 0, nL = Math.max(1, C.stationLines[k].size), hub = nL >= 2;
       const flow = (sd.inn[k] || 0) + (sd.out[k] || 0) + (sd.xfer[k] || 0);
-      const fare = (sd.inn[k] || 0) * avgFare * days / 10000, ops = stationCosts[k] * days;
+      const gross = (sd.inn[k] || 0) * avgFare * days / 10000, ops = stationCosts[k] * days;
+      const share = fareBase > 0 ? gross / fareBase : 0;
+      const fare = gross - discount * share, civicSub = subsidy * share;
       const com = lv ? TOD.stationDaily(lv, flow, hub, g.clock.y, g) * days : 0;
       const todCost = lv ? TOD.stationCost(lv, g.clock.y, s.size, hub) * days : 0;
-      const row = { id: st.id, name: s.name, size: s.size, lines: Array.from(C.stationLines[k]), flow, inn: sd.inn[k] || 0, lv: lv, fare: fare, com: com, ops: ops, todCost: todCost, net: fare + com - ops - todCost, nL: nL };
+      const row = { id: st.id, name: s.name, size: s.size, lines: Array.from(C.stationLines[k]), flow, inn: sd.inn[k] || 0, lv: lv, fare, civicSub, com: com, ops: ops, todCost: todCost, net: fare + civicSub + com - ops - todCost, nL: nL };
       out.stations.push(row); byId.set(st.id, row);
       out.tot.com += com; out.tot.todCost += todCost;
     });
@@ -878,9 +912,10 @@
       if (!L.L) return;
       let st = 0, com = 0, todCost = 0; L.stations.forEach(function (sid) { const s = byId.get(sid); if (s) { st += s.ops / s.nL; com += s.com / s.nL; todCost += s.todCost / s.nL; } });
       const fare = pkmT > 0 ? fareTotal * L.pkm / pkmT : 0, train = ckmT > 0 ? trainTotal * L.ckm / ckmT : 0;
-      out.lines.push({ lid: L.lid, L: type ? { ...L.L } : L.L, riders: L.riders, nst: L.stations.size, fare: fare, train: train, station: st, com: com, todCost: todCost, cost: train + st + todCost, net: fare + com - train - st - todCost, rec: train + st > 0 ? fare / (train + st) : 0 });
+      const civicSub = pkmT > 0 ? subTotal * L.pkm / pkmT : 0;
+      out.lines.push({ lid: L.lid, L: type ? { ...L.L } : L.L, riders: L.riders, nst: L.stations.size, fare, civicSub, train: train, station: st, com: com, todCost: todCost, cost: train + st + todCost, net: fare + civicSub + com - train - st - todCost, rec: train + st > 0 ? fare / (train + st) : 0 });
     });
-    out.tot.fare = fareTotal; out.tot.train = trainTotal;
+    out.tot.fare = fareTotal; out.tot.civicSub = subTotal; out.tot.train = trainTotal;
     out.ready = true;
     return out;
   }

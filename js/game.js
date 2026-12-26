@@ -103,6 +103,7 @@
       if (CM.Eras) CM.Eras.ensureBases(g);   // 城市发展对比基准：本局开始规划时（v2.2 阶段可视化）
       if (CM.Milestones) CM.Milestones.onStart(g);
       if (CM.Annual) CM.Annual.init(g);
+      if (CM.Civic) CM.Civic.init(g);
       complete=true;
       return g;
     } finally {
@@ -311,7 +312,7 @@
       trafficChangedYm: this.trafficChangedYm, taskRecheckYM: this.taskRecheckYM,
     };
     state.tasks = Object.assign(new CM.Tasks(), this.tasks, M.clone(this.tasks));
-    for (const key of ['firedEvents', 'foresight', 'macro', 'corp', 'fleet', 'milestones', 'bgBase', 'eraLog', 'plan']) {
+    for (const key of ['firedEvents', 'foresight', 'macro', 'corp', 'fleet', 'milestones', 'bgBase', 'eraLog', 'plan', 'civic']) {
       state[key] = this[key] && M.clone(this[key]);
     }
     return lastDay;
@@ -531,8 +532,9 @@
   // 日终：按当天的日类型（工作日 / 周末）结算票款与运营费用，推进日期；返回是否跨月
   Game.prototype.dayType = function () { return CM.Model.dayType(this.clock.y, this.clock.m, this.clock.d); };
   Game.prototype.endDay = function () {
-    const dt = this.dayType();
-    this.econ.day(this.model.dailyFor(dt), this.compiled, this.clock.y, dt, CM.CityLink.dayIncome(this, dt), this.econ.cityAccounts ? CM.Guangfo.trafficWeights(this, dt) : null);
+    const dt = this.dayType(), day = this.model.dailyFor(dt);
+    const civic = CM.Civic?.forDay(this, dt, day);
+    this.econ.day(day, this.compiled, this.clock.y, dt, CM.CityLink.dayIncome(this, dt), this.econ.cityAccounts ? CM.Guangfo.trafficWeights(this, dt) : null, civic);
     // 车站商业开发（TOD，v2.3）：广告与商铺租金，按当天客流逐日计入非票务收入；v2.5 起逐日扣除开发后的运营与维护成本
     if (CM.TOD) { const v = CM.TOD.daily(this, dt); if (v.rev > 0) this.econ.income('commerce', v.rev, v.revBy); if (v.cost > 0) this.econ.spend('todCost', v.cost, v.costBy); }
     this.clock.d++;
@@ -540,6 +542,7 @@
     if (this.clock.d > U.daysInMonth(this.clock.y, this.clock.m)) {
       this.clock.d = 1;
       this.econ.closeMonth();
+      if (civic) CM.Civic.closeMonth(this, civic);
       const f = this.econ.checkFailure(this.clock.y, this.inTransition(U.ymIndex(this.clock.y, this.clock.m) + 1));
       this.clock.m++;
       if (this.clock.m > 12) { this.clock.m = 1; this.clock.y++; }
@@ -697,7 +700,7 @@
     const structural = roadsChanged || regionOpened || bgChanged;
     const deadline = this.tasks.active.some(t => t.deadline && U.ymIndex(...t.deadline) <= ym);
     const last = jump && ym >= U.ymIndex(jump.target[0], jump.target[1]);
-    const activeContract = this.corp?.contracts?.some(c => c.status === 'active');
+    const activeContract = this.corp?.contracts?.some(c => c.status === 'active') || this.civic?.items.peak.state === 'active';
     const ready = model.trafficReady(jump?.weekendModel === model);
     let due = this.trafficDue(yr, bigChange);
     if (jump) {
@@ -739,7 +742,7 @@
     yield;
     // 经营与任务：最后按本月任务结果发放拨款
     // 满意度按周平均日（5 个工作日 + 2 个周末日）计算，通勤时间按工作日；升级过渡期内不因统计口径变化而下降
-    this.econ.updateSatisfaction(model.daily, model, y, m, { protect: this.inTransition(this.ym()) });
+    this.econ.updateSatisfaction(model.daily, model, y, m, { protect: this.inTransition(this.ym()), civic: CM.Civic?.satisfaction(this) });
     if (model.trafficReady()) this.tasks.rebaseCongestion(this);
     this.tasks.monthly(this).forEach((o) => this.logTask(o));
     if(model.hasReviewWork()){yield* model.solveReviewsGen();this.tasks.monthly(this).forEach(o=>this.logTask(o));}
@@ -1389,6 +1392,7 @@
       events: this.events.slice(-300),
       history: this.history.slice(-1200),
       annual: this.annual || undefined,
+      civic: this.civic || undefined,
       netGone: this.netGone || undefined,   // 成长回放：拆除与线路改归的历史，旧档可缺省
       xlNoted: this.xlNoted || undefined, cityReview: this.cityReview || undefined, foresight: this.foresight || undefined,
       digs: this.digs || undefined, finds: this.finds || undefined,
@@ -1643,6 +1647,7 @@
         g.upgradeNote = [g.upgradeNote, ...notes].filter(Boolean).join('；');
       }
       if (CM.Annual) CM.Annual.init(g, s.annual);
+      if (CM.Civic) CM.Civic.init(g, s.civic);
       complete = true;
       return g;
     } finally {

@@ -8,7 +8,8 @@
   const ids = G.ids = ['gz', 'fs'];
   const n = v => Number.isFinite(v) ? v : 0;
   const on = () => CM.mapId === 'gf' && !!CM.DATA.guangfo;
-  const empty = (y, m) => ({ y, m, grant: 0, fare: 0, ops: 0, build: 0, reward: 0, commerce: 0, todCost: 0, debt: 0 });
+  const empty = (y, m) => ({ y, m, grant: 0, fare: 0, ops: 0, build: 0, reward: 0, commerce: 0, todCost: 0, debt: 0,
+    civicDiscount: 0, civicDue: 0, civicSub: 0, peakGrant: 0 });
 
   G.seed = function (e, saved, source) {
     if (!on()) return;
@@ -27,7 +28,7 @@
         if (key !== 'y' && key !== 'm') row[key] = n(cur[id][key]);
       } else {
         const share = id === 'fs' ? ratio : 1 - ratio;
-        for (const key of ['grant', 'fare', 'ops', 'reward', 'commerce', 'todCost']) row[key] = n(e.cur[key]) * share;
+        for (const key of ['grant', 'fare', 'ops', 'reward', 'commerce', 'todCost', 'civicDiscount', 'civicDue', 'civicSub', 'peakGrant']) row[key] = n(e.cur[key]) * share;
         row.build = ['construction', 'demolition', 'relocation', 'upgrade'].reduce((a, k) => a + n(e.cur[k]), 0) * share;
         row.debt = ['interest', 'principal', 'penalty'].reduce((a, k) => a + n(e.cur[k]), 0) * share;
       }
@@ -107,7 +108,7 @@
   };
   G.overdue = (e, id) => n(e.cityAccounts.penalties[id]) + e.bonds.reduce((sum, b) =>
     sum + ((b.account || 'gz') === id ? n(b.interestArrears) + n(b.principalArrears) : 0), 0);
-  // Move an amount between the two ledgers using nonnegative weights.
+  // 收支和备查金额使用相同的分账权重。备查金额（优惠、应补、拨款明细）不改变余额。
   G.booking = function (e, key, amount, income, weights) {
     const A = e.cityAccounts;
     if (!A || !(amount > 0)) return;
@@ -117,7 +118,7 @@
       : total > 0 ? amount * n(weights.fs) / total : A.active === 'fs' ? amount : 0;
     for (const [id, part] of [['gz', amount - fs], ['fs', fs]]) {
       if (Object.hasOwn(A.cur[id], key)) A.cur[id][key] += part;
-      if (!e.isFree()) A.cash[id] += income ? part : -part;
+      if (income !== null && !e.isFree()) A.cash[id] += income ? part : -part;
     }
   };
   const weightsAt = function (city, pts) {

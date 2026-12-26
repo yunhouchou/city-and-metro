@@ -1909,7 +1909,10 @@
             A.active = id; g.touch(); self.markUnsaved(); self.rerenderPage();
           } }, active ? '当前融资账户' : '用于融资与车辆段采购')),
         this.kv([['一般资金', E.isFree() ? '无限' : U.fmtMoney(A.cash[id])], ['建设专项资金', U.fmtMoney(A.capital[id])],
-          ['本月政府拨款', U.fmtMoney(row.grant)], ['本月票款', U.fmtMoney(row.fare)], ['本月运营费', U.fmtMoney(row.ops)],
+          ['本月政府拨款', U.fmtMoney(row.grant)], row.peakGrant ? ['其中疏运购车补助', U.fmtMoney(row.peakGrant)] : null,
+          ['本月票款', U.fmtMoney(row.fare)], row.civicDiscount ? ['已扣票价优惠', UI.civicMoney(row.civicDiscount)] : null,
+          row.civicDue && !row.civicSub ? ['月底应收票价补贴', UI.civicMoney(row.civicDue)] : null,
+          row.civicSub ? ['已收票价补贴', UI.civicMoney(row.civicSub)] : null, ['本月运营费', U.fmtMoney(row.ops)],
           ['本月建设支出', U.fmtMoney(row.build)], ['本地任务奖励', U.fmtMoney(row.reward)], ['本月债务支出', U.fmtMoney(row.debt)]])));
     }
     body.appendChild(h('div', { class: 'note' }, '建设费用按所在城市分摊。跨市列车的票款按乘客公里、运行费用按行驶里程分账。'));
@@ -1953,8 +1956,11 @@
         h('div', { class: 'fm-h' }, h('b', null, '本月收支'), h('span', { class: 'tiny muted' }, g.clock.y + '年' + g.clock.m + '月 · 已结算 ' + c.days + ' 天')),
         free ? null : row('bank', '政府拨款', '+' + U.fmtMoney(c.grant), 'in'),
         free || !(c.opsSub > CM.Economy.MONEY_EPS) ? null : row('bank', '其中运营补贴', U.fmtMoney(c.opsSub), 'in'),
-        row('ticket', '票款', '+' + U.fmtMoney(c.fare), 'in'),
+        c.peakGrant ? row('train', '其中疏运购车补助', U.fmtMoney(c.peakGrant), 'in') : null,
+        row('ticket', c.civicDiscount ? '票款（优惠后）' : '票款', '+' + U.fmtMoney(c.fare), 'in'),
         c.crossFee > 0.05 ? row('bridge', '其中跨境附加费', U.fmtMoney(c.crossFee), 'in') : null,
+        c.civicDue && !c.civicSub ? row('bank', '月底应收票价补贴', UI.civicMoney(c.civicDue), '') : null,
+        c.civicSub ? row('bank', '已收票价补贴', '+' + UI.civicMoney(c.civicSub), 'in') : null,
         c.commerce > 0.05 ? row('bag', '车站商业（广告与租金）', '+' + U.fmtMoney(c.commerce), 'in') : null,
         free || !c.ppp ? null : row('briefcase', '政府合同（补助、付费与退还保证金）', '+' + U.fmtMoney(c.ppp), 'in'),
         free || !c.reward ? null : row('gift', '任务奖励', '+' + U.fmtMoney(c.reward), 'in'),
@@ -2159,13 +2165,13 @@
         for (const f of E.grantFactors(ny, nm)) if (f.kind === 'task') b.appendChild(h('div', { class: 'tiny muted' }, '· ' + f.label + ' ×' + f.f.toFixed(2)));
         b.appendChild(h('div', { class: 'note', style: { marginTop: '6px' } }, '拨款 = 基础额度 × 财力系数 × 满意度系数（×0.6–1.4）× 任务修正，每月初发放。'));
         // 运营补贴（v3.1）：上月票款抵不了运营费用时另发
-        const L = E.ledger[E.ledger.length - 1], gap = L ? (L.ops || 0) - (L.fare || 0) : 0, sub = E.cur.opsSub || 0;
+        const L = E.ledger[E.ledger.length - 1], gap = L ? (L.ops || 0) - (L.fare || 0) - (L.civicSub || 0) : 0, sub = E.cur.opsSub || 0;
         let subsidy;
         if (sub > 0) subsidy = h('b', null, '本月已发 ' + U.fmtMoney(sub) + '（上月差额 ' + U.fmtMoney(gap) + '）。');
         else if (!L) subsidy = '暂无上月账目，本月没有补贴。';
         else if (gap > CM.Economy.MONEY_EPS) subsidy = '上月差额 ' + U.fmtMoney(gap) + '，本月没有发放运营补贴。';
-        else subsidy = '上月票款够付运营费用，本月没有补贴。';
-        b.appendChild(h('div', { class: 'note' }, '另有运营补贴：上月票款抵不了运营费用时，政府按财力系数补上差额的 ' + U.fmtPct(CM.Economy.opsSubRate(), 0) + '，随拨款发放。', subsidy));
+        else subsidy = '上月收入已覆盖运营费用，本月没有运营补贴。';
+        b.appendChild(h('div', { class: 'note' }, '上月票款与票价补贴合计不足以支付运营费用时，政府按财力系数补上差额的 ' + U.fmtPct(CM.Economy.opsSubRate(), 0) + '，随拨款发放。', subsidy));
         return b;
       }, true, 'bank'));
     }
@@ -2220,7 +2226,13 @@
     const box = h('div');
     const group = function (title, rows, cls) { box.appendChild(h('div', { class: 'fl-g ' + (cls || '') }, h('div', { class: 'fl-h' }, title), this.kv(rows))); }.bind(this);
     if (!free) box.appendChild(this.kv([['期初一般资金', M(c.start)], ['期初建设专项资金', M(c.capexStart)]]));
-    group('财政收入', [['政府拨款', '+ ' + M(c.grant)], !free && c.opsSub > CM.Economy.MONEY_EPS ? ['其中运营补贴', M(c.opsSub)] : null, ['票款', '+ ' + M(c.fare)], ['车站商业（广告与租金）', '+ ' + M(c.commerce)], c.ppp || g.corp ? ['政府合同（补助、付费与退还保证金）', '+ ' + M(c.ppp)] : null, ['任务奖励', '+ ' + M(c.reward)], c.fleetSale ? ['出售列车（残值）', '+ ' + M(c.fleetSale)] : null], 'in');
+    group('财政收入', [['政府拨款', '+ ' + M(c.grant)], !free && c.opsSub > CM.Economy.MONEY_EPS ? ['其中运营补贴', M(c.opsSub)] : null,
+      c.peakGrant ? ['其中疏运购车补助', M(c.peakGrant)] : null, [c.civicDiscount ? '票款（优惠后）' : '票款', '+ ' + M(c.fare)],
+      c.civicSub ? ['已收票价补贴', '+ ' + UI.civicMoney(c.civicSub)] : null,
+      ['车站商业（广告与租金）', '+ ' + M(c.commerce)], c.ppp || g.corp ? ['政府合同（补助、付费与退还保证金）', '+ ' + M(c.ppp)] : null, ['任务奖励', '+ ' + M(c.reward)], c.fleetSale ? ['出售列车（残值）', '+ ' + M(c.fleetSale)] : null], 'in');
+    if (c.civicDiscount) group('票价优惠明细（已从票款扣除）', [['累计让利', UI.civicMoney(c.civicDiscount)],
+      [c.civicSub ? '已收票价补贴' : '月底应收票价补贴', UI.civicMoney(c.civicSub || c.civicDue || 0)],
+      ['公司承担', UI.civicMoney(c.civicDiscount - (c.civicSub || c.civicDue || 0))]]);
     if (!free) group('融资到账（不计入收入）', [['债券募集 → 建设专项资金', '+ ' + M(c.bond)]], 'fin');
     group('建设支出', [['建设与拆迁', '− ' + M(buildOf(c))], !free ? ['其中由专项资金支付', M(c.capexUse)] : null], 'out');
     group('运营成本', [['列车运行与车站', '− ' + M(c.ops)], c.todCost ? ['车站商业运营与维护', '− ' + M(c.todCost)] : null], 'out');
@@ -2516,7 +2528,7 @@
       effect.appendChild(self.kv([
         ['物价参考票价', money(ref)],
         ['票价实际水平', '开局的 ' + Math.round(f.flat / ref * 100) + '%', f.flat / ref > 1.5 ? 'warn' : (f.flat / ref < 0.7 ? 'warn' : 'good')],
-        ['当前日票务收入', est.riders > 0 ? U.fmtMoney((d.fare || 0) / 10000) : '暂无客流'],
+        ['当前日票款（优惠前）', est.riders > 0 ? U.fmtMoney((d.fare || 0) / 10000) : '暂无客流'],
         ['日均客流', est.riders > 0 ? U.fmtPeople(est.riders) + ' 人次' : '—'],
         ['平均乘距 · 每次', est.riders > 0 ? U.fmtNum(est.mean, 1) + ' km · ' + money(est.actual) : '—'],
       ]));
@@ -2547,11 +2559,12 @@
         h('div', { class: 'fo-auto fe-auto' }, h('span', { class: 'grow' }, h('b', null, '随物价自动调价'), h('small', null, '每年 1 月按物价涨幅调整票价，满意度每次略降。客流也会跟着变，不是白赚')), autoSw)),
       h('div', { class: 'fe-side' },
         card('票价阶梯', '浅色为现行票价', ladder),
-        card('调价预估', '按现在的客流估算', tiles),
+        card('调价预估', '按当前客流估算，未扣票价优惠', tiles),
         card('现状', null, effect),
         this.sec('fi-fare-note', '怎么定票价', '', function () {
           return h('div', { class: 'note' }, '物价参考票价是开局票价按物价折算到今年的价格。跟着物价调价时客流下降有限；超过参考票价越多，乘客流失越快，超过约 1.3 倍后多收的钱抵不上流失的客流。调价影响指满意度下降，持续 6 个月，涨幅超过物价越多越重。票价负担上限 −9 分，平均票价不超过时间价值的 35% 时没有负担。按里程计费时长途乘客付得更多。' + g.clock.y + ' 年居民时间价值约 ' + U.cur(vot).toFixed(U.cur(vot) < 10 ? 2 : 1) + ' ' + CFG.money.unit + '/小时（估算）。应用后居民出行选择将在数秒内重新计算。');
         }, false, 'info')));
+    if (CM.Civic?.enabled(g)) box.querySelector('.fe-main').appendChild(this.civicLink());
     box.refreshFare = function () {
       const range = CM.fareRangeNow(g), money = CFG.money, divisor = money.div || 1;
       const unitsChanged = div !== divisor || currency.code !== money.code || currency.pence !== money.pence;
@@ -2613,6 +2626,7 @@
     el.appendChild(this.pageTabs(tabs, tab, function (t) {
       self.taskTab = t; const top = self.stack[self.stack.length - 1]; if (top && top.kind === 'tasks') top.id = t; self.renderPage(false); self.rBody.scrollTop = 0;
     }));
+    if (CM.Civic?.enabled(g)) el.appendChild(this.civicLink());
     const body = h('div', { class: 'page-enter' });
     el.appendChild(body);
     const kindTag = function (t) {

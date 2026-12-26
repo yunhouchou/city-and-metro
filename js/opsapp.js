@@ -1045,9 +1045,9 @@
       if (tab === 'auto') { investmentEditor = investmentView(); setContent([tabs, investmentEditor.el]); return; }
       const D = CM.Finance ? CM.Finance.compute(g) : null;
       if (!D || !D.ready) { setContent([tabs, h('section', { class: 'mc-card' }, empty('coin', '收支计算中', '线路运营后，这里按月显示每条线路、每座车站的票款、成本与盈亏。'))]); return; }
-      const T = D.tot, cost = T.train + T.station + T.todCost, net = T.fare + T.com - cost;
+      const T = D.tot, cost = T.train + T.station + T.todCost, net = T.fare + T.civicSub + T.com - cost;
       const sum = h('section', { class: 'mc-card mc-pad' }, h('div', { class: 'mc-kpis' },
-        kpi('月票款', U.fmtMoney(T.fare), '按当前客流估算'), kpi('商业收入', U.fmtMoney(T.com), '车站商业开发'), kpi('运营成本', U.fmtMoney(cost), '列车 ' + U.fmtMoney(T.train) + ' · 车站 ' + U.fmtMoney(T.station)),
+        kpi('月票款', U.fmtMoney(T.fare), T.civicSub > 0 ? '另有惠民票补 ' + U.fmtMoney(T.civicSub) + ' 计入盈亏' : '按当前客流估算'), kpi('商业收入', U.fmtMoney(T.com), '车站商业开发'), kpi('运营成本', U.fmtMoney(cost), '列车 ' + U.fmtMoney(T.train) + ' · 车站 ' + U.fmtMoney(T.station)),
         kpi('月盈亏', (net < 0 ? '−' : '') + U.fmtMoney(Math.abs(net)), cost > 0 ? '票款覆盖 ' + U.fmtPct(T.fare / Math.max(1e-9, T.train + T.station), 0) : '', net < 0 ? 'warn' : '')),
         h('div', { class: 'tiny muted', style: { marginTop: '6px' } }, '估算：票款按乘客公里分到线路、按进站人次 × 全网平均票价分到车站；列车运营费按车厢公里分摊；换乘站的车站运营费和商业收支在各线路间平分。实际收支以每月账目为准。'));
       const prev = content.querySelector('.mc-fin-table');
