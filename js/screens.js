@@ -141,7 +141,7 @@
       CM.MAPS.tutorial ? h('button', { class: 'start-learn', onclick: function () { self.showMapSelect('tutorial'); } }, ic('help', 16), h('span', null, '第一次玩？先试试'), h('b', null, '新手教程 · 青湾'), ic('chev', 14)) : null,
       !storageOk ? h('div', { class: 'callout bad', style: { marginTop: '14px' } }, ic('error'), h('div', { class: 'ct' }, '当前浏览器禁止本地存储，进度将无法自动保存。')) : null,
       h('div', { class: 'start-foot' },
-        h('b', null, en ? 'Community edition · Tablet audio fix' : '社区修改版 · 平板音频修复'), ' · ',
+        h('b', null, en ? 'Community edition · Zone destinations & tablet audio fix' : '社区修改版 · 片区出行去向与平板音频修复'), ' · ',
         h('a', { href: 'https://github.com/VinsonFung', target: '_blank', rel: 'noopener' }, 'VinsonFung'), ' · ',
         h('a', { href: 'https://city-and-metro.pages.dev/', target: '_blank', rel: 'noopener' }, en ? 'Original' : '原版'), ' · ',
         h('a', { href: 'https://github.com/VinsonFung/city-and-metro', target: '_blank', rel: 'noopener' }, en ? 'Source' : '原始仓库'), h('br'),

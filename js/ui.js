@@ -55,7 +55,7 @@
   function UI(R) {
     this.R = R;
     this.selection = null; this.layer = 'none'; this.highlightLine = null; this.hoverConflict = null;
-    this.stack = []; this.open = {}; this.live = [];
+    this.stack = []; this.open = {}; this.live = []; this.zoneOD = null;
     this.save = { state: 'none', at: null, msg: '' };
     this._manualSaves = new Set();
     this._celebrationQueue = []; this._celebrationActive = null;
@@ -1370,6 +1370,7 @@
   // 切换工具：不再占用右侧面板，工具选项显示在底部工具条上方
   UI.prototype.onToolChange = function (t) {
     snd('tool');
+    if (this.zoneOD && t !== 'select') this.closePanel(true);
     this.toolopts.classList.remove('folded');
     if (this.compact() && this.g() && !this.g().tutorial && ['station','line','edit','demolish'].includes(t) &&
         this.topIs(['station','line','road','zone','facility'])) this.closePanel(true);
@@ -1808,7 +1809,8 @@
       lb.classList.toggle('on', !!L); if (L) lb.style.setProperty('--lc', L.color); else lb.style.removeProperty('--lc');
       lb.setAttribute('data-tip', L ? '图层：' + L.name + ' · 点击更换或关闭' : '图层');
     }
-    const hidden = !L || !this.g();
+    // 单小区模式由详情面板控制筛选，暂时腾出全城图例占用的地图空间。
+    const hidden = !L || !this.g() || !!(this.zoneOD && L.id === 'flow');
     card.inert = hidden; card.setAttribute('aria-hidden', hidden ? 'true' : 'false');
     if (hidden) { card.classList.add('hidden'); this.placeFeed(); return; }
     const previousBody = card.querySelector('.lc-body');
@@ -1826,6 +1828,7 @@
   UI.prototype.setLayer = function (id) {
     if (id === 'commute') id = 'flow';
     const changed = id !== this.layer;
+    if (changed && this.zoneOD) this.closePanel(true);
     if (changed) snd('soft');
     this.layer = id; this.R.layer = id; this.R.heatKey = ''; this.renderDock();
     if (changed && this.topIs(['metric']) && !this.right.classList.contains('closed')) this.rerenderPage();
@@ -1960,6 +1963,9 @@
         li(CC[0], AX.enabled() ? '畅通 · 实线' : '畅通', 'line'); li(CC[1], AX.enabled() ? '缓行 · 长虚线' : '缓行', 'line'); li(CC[2], AX.enabled() ? '拥堵 · 点线' : '拥堵', 'line'); li(CC[3], AX.enabled() ? '严重拥堵 · 点划线' : '严重拥堵', 'line'); note = '颜色按实际行驶时间 ÷ 自由流时间：<1.15 畅通，1.15–1.35 缓行，1.35–1.60 拥堵，≥1.60 严重拥堵；显示较拥堵方向。可切换工作日早高峰，与任务和建设效果使用同一口径；「拥堵变化」显示地铁开通以来道路的缓解。'; break;
       }
       case 'flow': {
+        const en = CM.Settings.get('language') === 'en';
+        box.appendChild(h('div', { class: 'zone-od-guide' }, ic('lyFlow', 16),
+          en ? 'Select a zone on the map to see its top destinations.' : '点选交通小区，查看出行去向'));
         opts('flow', [['all', '全部'], ['car', CM.DATA.bg ? '非地铁' : '汽车'], ['metro', '地铁']]);
         if (R.layerOpt.flow === 'all') {
           li('#80869a', CM.DATA.bg ? '非地铁出行' : '汽车出行', 'line');
@@ -2153,7 +2159,13 @@
     if (kind === 'metric' && id === 'sat' && this.openVoicesApp) { this.openVoicesApp('sat'); return; }
     const top = this.stack[this.stack.length - 1];
     if (top && top.kind === kind && top.id === id && !this.right.classList.contains('closed')) { if (opts.toggle) this.closePanel(); else this.renderPage(false); return; }
-    if (opts.replaceTop && top) this.stack[this.stack.length - 1] = { kind: kind, id: id };
+    if (opts.replaceTop && top) {
+      const next = { kind: kind, id: id };
+      if (kind === 'zone' && top.kind === 'zone' && top.odMode) {
+        next.odMode = top.odMode; next.odFit = true;
+      }
+      this.stack[this.stack.length - 1] = next;
+    }
     else if (opts.root) this.stack = [{ kind: kind, id: id }];
     else { this.stack.push({ kind: kind, id: id }); if (this.stack.length > 8) this.stack.shift(); }
     if (opts.root) this.syncMetricLayer(kind === 'metric' ? id : null);
@@ -2165,9 +2177,17 @@
     if (this.stack.length > 1) { this.stack.pop(); this.renderPage(true); }
     else this.closePanel();
   };
+  UI.prototype.setZoneOD = function (data) {
+    const wasOpen = !!this.zoneOD, model = data ? this.g().model : null;
+    if (this._zoneODModel && this._zoneODModel !== model) CM.ZoneOD.clear(this._zoneODModel);
+    this._zoneODModel = model;
+    this.zoneOD = data;
+    if (this.layer === 'flow' && wasOpen !== !!data) this.renderDock();
+  };
   UI.prototype.closePanel = function (silent) {
     if (!silent && this.stack.length) snd('close');
     this.stack = []; this.live = []; this.multi = null; this.roadFlow = null;
+    this.setZoneOD(null);
     if (this.right.contains(document.activeElement)) document.activeElement.blur();
     this.right.inert = true;
     this.right.setAttribute('aria-hidden', 'true');
@@ -2188,12 +2208,13 @@
     const top = this.stack[this.stack.length - 1];
     if (!top || !this.g()) { this.closePanel(true); return; }
     this.live = []; this.roadFlow = null;
+    if (this.zoneOD && (top.kind !== 'zone' || !top.odMode)) this.setZoneOD(null);
     // 网络刚变化、车站客流尚未按新网络统计时渲染的页面：统计完成后自动重绘一次（见 tick）
     this.pageDailyStale = !!this.g().model.dailyStale;
     const scroll = anim ? 0 : this.rBody.scrollTop;
     let page;
     try { const g = this.g(); page = M.withSegIndex([g.net, g.draft && g.draft.net], () => this['page_' + top.kind](top.id)); }
-    catch (e) { console.error(e); page = { title: '详情', el: h('div', { class: 'callout bad' }, '无法显示：' + e.message) }; }
+    catch (e) { this.setZoneOD(null); console.error(e); page = { title: '详情', el: h('div', { class: 'callout bad' }, '无法显示：' + e.message) }; }
     if (!page) { this.back(); return; }
     // 标题直接改名（v2.1 第二轮）：车站、线路详情点标题即可改名；线路的彩色徽标点一下改颜色。
     // 正在改名时页面自动刷新不打断输入
@@ -2205,7 +2226,7 @@
       this.rTitle.setAttribute('data-tip', page.titleEdit ? '点击改名' : '');
       if (page.titleEdit) this.rTitle.appendChild(ic('pencil', 14, 'p-title-ico'));
     }
-    const pi = top.kind === 'metric' ? (METRIC_ICON[top.id] || PAGE_ICON.metric) : (PAGE_ICON[top.kind] || ['info', 'b-slate']);
+    const pi = this.zoneOD ? ['lyFlow', 'b-teal'] : top.kind === 'metric' ? (METRIC_ICON[top.id] || PAGE_ICON.metric) : (PAGE_ICON[top.kind] || ['info', 'b-slate']);
     this.rBadge.className = 'badge ' + pi[1];
     this.rBadge.innerHTML = ''; this.rBadge.appendChild(ic(pi[0]));
     if (top.kind === 'line' && page.highlightLine) { const ln = (this.g().draft ? this.g().draft.net : this.g().net).lines[page.highlightLine]; if (ln) { this.rBadge.className = 'badge'; this.rBadge.style.background = AX.line(ln); } }

@@ -1248,6 +1248,18 @@
     stroke('#203247', 2.1);
     ctx.restore();
   }
+  // 流向图共用取景范围，避开侧栏和窄屏上的底部面板。
+  function fitFlows(ui, xs, ys) {
+    const R = ui.R, vp = ui.mapViewport(), panel = ui.right.getBoundingClientRect();
+    if (panel.width > R.w * .7) vp.y1 = Math.min(vp.y1, panel.top - 6);
+    const w = Math.max(80, vp.x1 - vp.x0), ht = Math.max(80, vp.y1 - vp.y0);
+    const x = Math.min(...xs), y = Math.min(...ys), dx = Math.max(...xs) - x, dy = Math.max(...ys) - y;
+    const zoom = U.clamp(R.p3 ? .65 * Math.min(w, ht) / (Math.hypot(dx, dy) + 1)
+      : .76 * Math.min(w / (dx + 1), ht / (dy + 1)), 5, 46);
+    const at = R.unproject(vp.x0 + w / 2, vp.y0 + ht / 2);
+    R.flyTo(x + dx / 2 + (R.cam.cx - at.x) * R.cam.zoom / zoom,
+      y + dy / 2 + (R.cam.cy - at.y) * R.cam.zoom / zoom, zoom, CM.Settings.reducedMotion() ? .001 : .48);
+  }
   // 按需查询，不逐帧搜索道路。切换页面、交通重算及读档均会撤掉旧流向。
   function roadDirections(ui, g, link) {
     const model = g.model, road = model.road, page = ui.stack[ui.stack.length - 1];
@@ -1258,18 +1270,9 @@
     const active = () => ui.stack[ui.stack.length - 1] === page && box.isConnected && g.model === model && model.road === road;
     function focus() {
       if (!active() || !ui.roadFlow?.pairs.length) return;
-      // 以未被面板遮挡的区域为准，镜头只在玩家点击定位时移动。
-      const R = ui.R, vp = ui.mapViewport(), panel = ui.right.getBoundingClientRect();
-      if (panel.width > R.w * .7) vp.y1 = Math.min(vp.y1, panel.top - 6);
       const [x0, y0, x1, y1] = link.bbox, xs = [x0, x1], ys = [y0, y1];
       for (const p of ui.roadFlow.pairs) { xs.push(p.from.x, p.to.x); ys.push(p.from.y, p.to.y); }
-      const w = Math.max(80, vp.x1 - vp.x0), ht = Math.max(80, vp.y1 - vp.y0);
-      const x = Math.min(...xs), y = Math.min(...ys), dx = Math.max(...xs) - x, dy = Math.max(...ys) - y;
-      const zoom = U.clamp(R.p3 ? .65 * Math.min(w, ht) / (Math.hypot(dx, dy) + 1)
-        : .76 * Math.min(w / (dx + 1), ht / (dy + 1)), 5, 46);
-      const at = R.unproject(vp.x0 + w / 2, vp.y0 + ht / 2);
-      R.flyTo(x + dx / 2 + (R.cam.cx - at.x) * R.cam.zoom / zoom,
-        y + dy / 2 + (R.cam.cy - at.y) * R.cam.zoom / zoom, zoom, CM.Settings.reducedMotion() ? .001 : .48);
+      fitFlows(ui, xs, ys);
     }
     function refresh() {
       const choice = page.roadDirection ?? -1;
@@ -1368,13 +1371,111 @@
     el.appendChild(h('div', { class: 'note', style: { marginTop: '8px' } }, '拥堵比 = 行驶时间 ÷ 自由流时间。地铁开通后约 4 年里，沿线道路会逐步缓解。'));
     return { title: name, el: el };
   };
+  // 只有这个面板持有单起点的查询和地图快照，切换面板时由 UI 释放。
+  function zoneDirections(ui, g, page, z, en) {
+    const el = h('div', { class: 'zone-od' });
+    const back = h('button', { class: 'btn sm ghost zone-od-back', onclick() {
+      delete page.odMode; delete page.odFit; ui.renderPage(true);
+    } }, ic('back', 15), en ? 'Zone overview' : '片区概况');
+    const fit = h('button', { class: 'btn sm ghost zone-od-fit', onclick: () => focus(null) },
+      ic('expand', 15), en ? 'Fit all' : '显示全部');
+    const tabs = h('div', { class: 'seg-ctl', role: 'group', 'aria-label': en ? 'Mode of travel' : '出行方式' });
+    const period = h('span', { class: 'zone-od-period' });
+    const total = h('strong', { class: 'num' });
+    const list = h('div', { class: 'zone-od-list' });
+    const note = h('div', { class: 'note zone-od-note' });
+    const active = () => ui.stack[ui.stack.length - 1] === page && ui.g() === g && el.isConnected && !!page.odMode;
+    const amount = v => v > 0 && v < 1 ? '<1' : U.fmtInt(v);
+    let lastModel, lastKey, lastMode;
+    function focus(item) {
+      if (!active() || !ui.zoneOD) return;
+      const data = ui.zoneOD, points = item ? [item] : data.items;
+      data.focusZ = item ? item.z : null;
+      for (const row of list.children) row.setAttribute('aria-pressed', String(Number(row.dataset.zone) === data.focusZ));
+      fitFlows(ui, [data.x, ...points.map(p => p.x)], [data.y, ...points.map(p => p.y)]);
+    }
+    for (const [mode, label] of [['all', en ? 'All trips' : '全部出行'], ['car', en ? 'Car' : '汽车'], ['metro', en ? 'Metro' : '地铁']]) {
+      tabs.appendChild(h('button', { 'data-mode': mode, onclick() {
+        if (!active() || page.odMode === mode) return;
+        page.odMode = mode; page.odFit = true; refresh();
+      } }, label));
+    }
+    el.append(h('div', { class: 'row between' }, back, fit),
+      h('div', { class: 'zone-od-origin' }, h('span', { class: 'muted' }, en ? 'From' : '出发地'), h('b', null, g.zoneName(z)),
+        h('span', { class: 'tiny muted' }, '#' + z)),
+      tabs,
+      h('div', { class: 'zone-od-summary', role: 'status' },
+        h('div', null, h('span', { class: 'muted' }, en ? 'Trips to other zones' : '前往其他小区'), period),
+        h('div', null, total, h('span', { class: 'muted' }, en ? ' trips/h' : ' 人次/时'))),
+      h('div', { class: 'row between zone-od-heading' }, h('b', null, en ? 'Top destinations' : '主要目的地'),
+        h('span', { class: 'muted' }, en ? 'Trips/h · Share' : '人次/时 · 占比')),
+      list, note);
+    function refresh() {
+      const model = g.model, minute = g.clock.minute, mode = page.odMode;
+      const key = CM.ZoneOD.key(model, minute);
+      if (model === lastModel && key === lastKey && mode === lastMode) return;
+      const data = CM.ZoneOD.query(model, z, minute, mode);
+      lastModel = model; lastKey = key; lastMode = mode;
+      const focusZ = ui.zoneOD?.z === z ? ui.zoneOD.focusZ : null;
+      ui.setZoneOD({ ...data, focusZ: !page.odFit && data.items.some(p => p.z === focusZ) ? focusZ : null });
+      el.dataset.mode = mode;
+      for (const btn of tabs.children) {
+        const on = btn.dataset.mode === mode;
+        btn.classList.toggle('on', on); btn.setAttribute('aria-pressed', String(on));
+      }
+      const time = CFG.periods[data.period];
+      period.textContent = time ? CM.Model.DT_NAME[data.dayType] + ' · ' + time.name : '';
+      total.textContent = data.ready ? amount(data.total) : '—';
+      list.replaceChildren();
+      fit.disabled = !data.items.length;
+      for (const [i, item] of data.items.entries()) {
+        const dist = U.dist(data.x, data.y, item.x, item.y) * CFG.CELL_M / 1000;
+        const name = g.zoneName(item.z);
+        const row = h('button', { class: 'zone-od-row', 'data-zone': String(item.z),
+          'aria-pressed': String(ui.zoneOD.focusZ === item.z), onclick: () => focus(item) },
+          h('b', { class: 'zone-od-rank' }, i + 1),
+          h('span', { class: 'zone-od-place' }, h('b', null, name),
+            h('small', null, '#' + item.z + (en ? ' · ' : ' · 直线 ') + dist.toFixed(1) + ' km')),
+          h('span', { class: 'zone-od-value num' }, h('b', null, amount(item.value)),
+            h('small', null, item.share > 0 && item.share < .001 ? '<0.1%' : U.fmtPct(item.share))),
+          ic('locate', 15),
+          h('i', { 'aria-hidden': 'true' }, h('i', { style: { width: (100 * item.value / data.items[0].value) + '%' } })));
+        list.appendChild(row);
+      }
+      if (!data.items.length) {
+        const empty = !data.ready ? (en ? 'Updating travel data…' : '正在更新出行数据…')
+          : mode === 'metro' ? (en ? 'No metro trips to other zones in this period.' : '本时段没有从这里乘地铁前往其他小区的出行。')
+          : (en ? 'No matching trips to other zones in this period.' : '本时段没有符合条件的出行。');
+        list.appendChild(h('div', { class: 'zone-od-empty' }, ic('lyFlow', 24), empty));
+      }
+      note.textContent = (en ? 'Estimated hourly averages include return trips and exclude trips within this zone. ' :
+        '按当前时段估算，含返程，不含小区内出行。') +
+        (mode === 'car' ? (en ? 'Car trips count people, not vehicles. ' : '汽车按乘车人次统计。') : '') +
+        (en ? 'Tap the map to change origin.' : '点地图可切换出发地。');
+      if (page.odFit && data.ready) {
+        page.odFit = false;
+        if (data.items.length) requestAnimationFrame(() => { if (active() && ui.zoneOD?.mode === mode) focus(null); });
+      }
+    }
+    refresh();
+    ui.live.push(() => { if (active()) refresh(); });
+    return { title: en ? 'Trip destinations' : '出行去向', el };
+  }
   UI.prototype.page_zone = function (z) {
     const g = this.g(), model = g.model, self = this;
+    const page = this.stack[this.stack.length - 1], en = CM.Settings.get('language') === 'en';
+    if (!Number.isInteger(z) || z < 0 || z >= model.Z) return null;
+    if (page?.odMode && CM.ZoneOD) return zoneDirections(this, g, page, z, en);
     const el = h('div');
     const acc = model.net ? model.net.acc : null;
     const P = model.ctxs.wd.per[0];
+    if (CM.ZoneOD) el.appendChild(h('button', { class: 'btn primary zone-od-open', onclick: function () {
+      page.odMode = 'all'; page.odFit = true;
+      self.renderPage(true);
+    } }, ic('lyFlow', 18), en ? 'View trip destinations' : '查看出行去向', ic('chev', 14)));
+    const side = CFG.ZONE * CFG.CELL_M / 1000;
     el.appendChild(this.kv([
-      ['范围', '约 1 km × 1 km 交通小区'],
+      ['范围', side + ' km × ' + side + (en ? ' km zone' : ' km 交通小区')],
       ['常住人口', U.fmtPeople(model.zPop[z])], ['就业岗位', U.fmtPeople(model.zJobs[z])],
       ['地铁覆盖（步行 15 分钟）', acc ? U.fmtPct(acc.zCov[z]) : '0%'],
       ['工作日早高峰出发地铁占比', P.zTrips[z] > 0 ? U.fmtPct(P.zMetro[z] / P.zTrips[z]) : '—'],

@@ -286,7 +286,7 @@
     if (p.orbit && p.moved) return;   // 拖动旋转结束，不当作点击
     if (p.button === 2) { this.onRight(e); return; }
     // 选择工具下点击行驶中的列车：进入跟随模式（车站优先）
-    if (p.button === 0 && !p.moved && this.tool === 'select' && CM.Follow && !this.R.pickStation(e.clientX, e.clientY)) { const tr = CM.Follow.pick(e.clientX, e.clientY); if (tr) { CM.Follow.start(tr); return; } }
+    if (p.button === 0 && !p.moved && this.tool === 'select' && !this.pickingZone() && CM.Follow && !this.R.pickStation(e.clientX, e.clientY)) { const tr = CM.Follow.pick(e.clientX, e.clientY); if (tr) { CM.Follow.start(tr); return; } }
     if (p.button === 0 && !p.moved) {
       const point = this.pointInput(e);
       this.onClick(e.clientX, e.clientY, this.tool === 'line' ? point === 'virtual' : e.shiftKey || e.altKey, e.ctrlKey || e.metaKey || e.shiftKey, point === 'bend', e.pointerType === 'touch');
@@ -509,11 +509,20 @@
     else if (w) { o.ax = this.roadDir(w.x, w.y) ?? 0; o.axAuto = true; }
     return o;
   };
+  Tools.prototype.pickingZone = function () {
+    return this.tool === 'select' && (this.ui.layer === 'flow' || !!this.ui.zoneOD);
+  };
   Tools.prototype.updateHover = function (sx, sy, mod, bend) {
     const g = this.game(), R = this.R;
     let w = this.world(sx, sy, this.buildH());
     this.cursor = { sx: sx, sy: sy, x: w.x, y: w.y, mod: mod, bend: bend }; this.cursorOut = false;
     this.snapPt = null;
+    if (!mod && this.pickingZone()) {
+      this.hover = this.hint = this.portalHover = null;
+      this.ui.setTooltip(null);
+      R.cv.style.cursor = 'var(--cur-crosshair)';
+      return;
+    }
     const pp = !mod && !bend ? this.portalPick(sx, sy, R.pickStation(sx, sy)) : null;
     if (pp) {
       this.hover = pp.sid ? { kind: 'station', id: pp.sid } : null;
@@ -706,7 +715,7 @@
   // 选中线路时，在线路端点显示延长手柄（选择 / 修改工具）
   Tools.prototype.extendHandles = function () {
     const g = this.game(), R = this.R, lid = this.ui.highlightLine;
-    if (!g || g.jumping || !lid || (this.tool !== 'select' && this.tool !== 'edit')) return [];
+    if (!g || g.jumping || !lid || this.pickingZone() || (this.tool !== 'select' && this.tool !== 'edit')) return [];
     const net = this.net(), line = net.lines[lid];
     if (!line) return [];
     const tp = M.lineTopo(net, lid);
@@ -930,6 +939,13 @@
     const g = this.game(), R = this.R;
     if (g.jumping) return;
     let w = this.world(sx, sy, this.buildH());
+    // 出行图层按地面位置取小区，触屏无需在车站、列车和道路之间找空隙。
+    if (!multiKey && !mod && this.pickingZone()) {
+      const c = g.city.cellAt(w.x, w.y);
+      if (c >= 0) this.ui.select({ kind: 'zone', id: g.city.zoneOf(c) });
+      else this.ui.select(null);
+      return;
+    }
     const building = this.tool === 'line' || this.tool === 'station';
     let st = bend ? null : building ? R.pickBuildStation(sx, sy) : R.pickStation(sx, sy);
     let seg = st || bend ? null : R.pickSegment(sx, sy);
@@ -1192,6 +1208,7 @@
   };
   Tools.prototype.onDbl = function (e) {
     const g = this.game(); if (!g) return;
+    if (this.pickingZone()) return;
     // 选择工具下双击车站：打开车站详情并直接编辑站名
     if (this.tool === 'select') {
       const st = this.R.pickStation(e.clientX, e.clientY);

@@ -701,7 +701,8 @@
   // 汽车广义成本、最优接驳车站对（同一迭代内缓存胜出的组合）、Logit 地铁选择、新增购物 / 休闲出行（有上限），
   // 并按顺序累加全网统计（S、分目的 pT / pM）、小区与设施的吸引统计、期望线与汽车需求。
   // 需要的数组一次性读入局部变量；运算与累加顺序固定，结果与逐次调用完全相同
-  function odOrigin(K, i) {
+  // rows 仅用于单区查询，指定需求记录和方向，跳过所有模拟状态的累加。
+  function odOrigin(K, i, rows) {
     const Z = K.Z, NZ = K.NZ, N = K.N, B = K.B;
     const odStart = K.odStart, odDest = K.odDest, t0 = K.t0, t1 = K.t1, t2 = K.t2, t3 = K.t3, t4 = K.t4, t5 = K.t5;
     const co = K.co, cr = K.cr, cO = K.cO, cR = K.cR, facW = K.facW, facWe = K.facWe, odOk = K.odOk;
@@ -724,7 +725,9 @@
     const zBgR = K.zBgR, zBgF = K.zBgF, bgDS = K.bgDS, bgS = K.bgS;
     const zCW = K.zCW, zCT = K.zCT, zTrips = K.zTrips, zMetro = K.zMetro, zAccess = K.zAccess, zJ = K.zJ, blocks = K.blocks, desTot = K.desTot, desMetro = K.desMetro;
     const zDest = K.zDest, zDestM = K.zDestM, fIn = K.fIn, fInM = K.fInM, fOut = K.fOut, fOutM = K.fOutM, fP = K.fP, fPM = K.fPM;
-    for (let k = odStart[i]; k < odStart[i + 1]; k++) {
+    for (let n = rows ? 0 : odStart[i], end = rows ? rows.length : odStart[i + 1]; n < end; n++) {
+      const selected = rows && rows[n], k = selected ? selected.k : n;
+      if (selected) i = selected.i;
       const j = odDest[k];
       if (j >= Z && !odOk) continue;
       const fw = j >= Z && facW ? facWe[j - Z] : 1;
@@ -736,6 +739,7 @@
       v = t4[k]; if (v) { const a = v * co[4] * fw, b = v * cr[4] * fw; cO[4] = a; cR[4] = b; F1 += a; F2 += b; } else { cO[4] = 0; cR[4] = 0; }
       v = t5[k]; if (v) { const cross = j >= K.borderStart, a = v * (cross ? K.borderO : co[5]) * fw, b = v * (cross ? K.borderR : cr[5]) * fw; cO[5] = a; cR[5] = b; F1 += a; F2 += b; } else { cO[5] = 0; cR[5] = 0; }
       for (let dir = 0; dir < 2; dir++) {
+        if (selected && selected.dir !== dir) continue;
         const isOut = dir === 0, o = isOut ? i : j, d = isOut ? j : i, F0 = isOut ? F1 : F2, comp = isOut ? cO : cR;
         if (F0 <= 0) continue;
         const ho = hostZ[o], hd = hostZ[d], pi = isOut ? pkO[k] : pkR[k];
@@ -783,7 +787,7 @@
           if (fo > 0 && fd > 0 && lo && ld) {
             // 选站分摊（v3.7）：各进出站组合的权重 = 两端住处底数（离哪座站近）× exp(−stTheta × 比最方便的组合多出的广义分钟)，
             // 取权重最大的 3 组按比例分摊；同一有向小区对在本迭代内只算一次
-            const pair = isOut ? k : ckR[k], cb = pair * 3;
+            const pair = selected ? n : isOut ? k : ckR[k], cb = pair * 3;
             if (choices[cb] === -2) {
               let cmin = INF;
               for (let a = 0; a < lo.length; a++) { const A = lo[a], row = A.s * N; for (let b = 0; b < ld.length; b++) { const Bq = ld[b]; if (A.s === Bq.s) continue; const g = gtS[row + Bq.s]; if (g >= INF) continue; const w = walkW * (A.w + Bq.w) + g; if (w < cmin) cmin = w; } }
@@ -886,6 +890,13 @@
         }
         const metroB = (F0 - hubT) * q + hubT * qH, indM = ind * pMc;
         const F = F0 + ind, mW = metroB + indM, metro = mW + fM + rM;
+        if (selected) {
+          selected.all = F;
+          selected.metro = metro;
+          // 汽车按人次统计，剔除铁路、渡轮、公交及短途转移，不能用含替代车流的道路当量。
+          selected.car = (F - metro) * (1 - sB) * (1 - bgShare) * (1 - habLite * hb);
+          continue;
+        }
         if (mW > 0) for (let qq = 0; qq < nCh; qq++) DS[chA[qq] * N + chB[qq]] += mW * chP[qq];
         if (fM > 0) DS[fS * N + fT] += fM;
         if (rM > 0) DS[rS * N + rT] += rM;
@@ -2653,16 +2664,8 @@
     }
     return o;
   }
-  Model.prototype.iterate = function* (net, P, p, opts) {
-    opts = opts || {};
-    const freeze = !!opts.freeze;
-    const buf = opts.buf || this.liveBuf;
-    const prm = this.params();
-    const signature=P.solveSignature;
-    if(!signature||signature.net!==net||signature.od!==this.od||signature.year!==this.year||signature.fare!==Model.fareKey(this.fare)||signature.road!==this.roadVer||signature.habit!==(this.habitVer||0)){
-      P.solveSignature={net,od:this.od,year:this.year,fare:Model.fareKey(this.fare),road:this.roadVer,habit:this.habitVer||0};P.solveSteps=0;P.quiet=0;P.stable=false;P.reviewLimit=0;
-    }
-    const Z = this.Z, od = this.od, fn = this.fn, F = fn.F, NZ = fn.NZ;
+  function choiceInputs(net, P, p, prm, od, fn, bgn, store, choices, chW) {
+    const Z = this.Z, F = fn.F, NZ = fn.NZ;
     const hostZ = fn.hostZ, nx = fn.nx, ny = fn.ny, facWe = fn.we;
     const N = net ? net.N : 0;
     const T = CFG.trips, dt = P.dt === 'we' ? 'we' : 'wd', SPL = T.split[dt], hrs = this.pHours[p];
@@ -2675,6 +2678,42 @@
     const borderO = (1 - rush) * co[5] + rush * (border?.outbound ? SPL.hw.o[p] : SPL.hw.r[p]) / hrs;
     const borderR = (1 - rush) * cr[5] + rush * (border?.outbound ? SPL.hw.r[p] : SPL.hw.o[p]) / hrs;
     const IND = T.induced;
+    const hasMetro = net && net.R > 0, lay = od.skim, skT = P.skimT, skK = P.skimK;
+    const acc = hasMetro ? net.acc : null;
+    const accOk = acc && acc.NZ === NZ && acc.facKey === fn.key;   // 接驳表与设施节点一致（城市刷新与网络同步之间的过渡状态下只用小区部分）
+    const kmPerCell = CFG.CELL_M / 1000;
+    const t = od.t;
+    const fp = Model.fareParams(this.fare), bg = CM.Eras ? CM.Eras.bg(this.year) : null;
+    return { Z: Z, NZ: NZ, N: N, B: this.B, odStart: od.start, odDest: od.dest, t0: t[0], t1: t[1], t2: t[2], t3: t[3], t4: t[4], t5: t[5],
+      co: co, cr: cr, cO: new Float64Array(NPK), cR: new Float64Array(NPK), facW: facW, facWe: facWe, borderStart: firstLink < 0 ? Z + F : Z + firstLink, borderO, borderR, odOk: od.F === F && od.key === fn.key,
+      hostZ: hostZ, nx: nx, ny: ny, skT: skT, skK: skK, kmPerCell: kmPerCell, pkO: lay.pkO, pkR: lay.pkR, ckR: lay.ckR,
+      cpk: prm.cpk, park: prm.park, vot: prm.vot, carAccess: prm.carAccess, walkW: prm.walkW, occ: prm.occ, theta: prm.theta, fareFlat: this.fareFor(0),
+      fareKm0: fp.km0, fareStep: fp.step, fareInc: fp.inc, fareCap: fp.cap, fareTab: Model.fareTab(this.fare, this.year, prm.vot),
+      bgShare: bg ? bg.share * (1 - (net && CM.Takeover ? CM.Takeover.bgCut(net.C.net, this.year) : 0)) : 0, bgSpeed: bg ? bg.speed : 1, bgWait: bg ? bg.wait : 0, bgFare: bg ? bg.fare : 0, roadKeep: bg ? bg.keep : 0, bgRoad: bg && bg.road != null ? bg.road : -1, bgSlow: bg ? bg.slow || 1 : 1,
+      acc: acc, accOk: !!accOk, choices: choices, chW: chW, stTheta: CFG.choice.stTheta || 0.2, stGap: CFG.choice.stGap || 12, skimStore: store, gtS: store ? store.gt : null, tmS: store ? store.tm : null, kmS: store ? store.km : null, DS: store ? store.D : null,
+      perMin: IND.perMin, capSh: IND.cap.sh, capLz: IND.cap.lz,
+      habit: this.habit && this.habit.length === Z ? this.habit : null, habAsc: CFG.habit ? CFG.habit.asc : 0, habLite: CFG.habit ? CFG.habit.carLite : 0, hubAsc: CFG.choice.hubAsc || 0, hubFeed: CFG.choice.hubFeed || null, mAsc: CFG.choice.metroAsc || 0, service: metroService[p], feeder: CFG.choice.feeder,
+      hubEligible: Uint8Array.from(fn.list, f => f.T?.hub && !f.ext?.gate),
+      bgNB: bgn ? bgn.NB : 0, bgG: bgn ? bgn.G : null, bgA: bgn ? bgn.A : null, bgF: bgn ? bgn.F : null, bgKM: bgn ? bgn.KM : null, bgZs: bgn ? bgn.zs : null, bgZg: bgn ? bgn.zg : null, bgZt: bgn ? bgn.zt : null, bgMax: bgn ? bgn.max : 0,
+    };
+  }
+  Model.metroTree = metroTree;
+  Model.prototype.splitZoneOD = function (P, p, rows, store, prm) {
+    const choices = store ? new Int8Array(rows.length * 3).fill(-2) : null;
+    const chW = store ? new Float32Array(rows.length * 3) : null;
+    const K = choiceInputs.call(this, this.net, P, p, prm, this.od, this.fn, P.bgDS ? this._bgNet : null, store, choices, chW);
+    odOrigin(K, 0, rows);
+  };
+  Model.prototype.iterate = function* (net, P, p, opts) {
+    opts = opts || {};
+    const freeze = !!opts.freeze;
+    const buf = opts.buf || this.liveBuf;
+    const prm = this.params();
+    const signature=P.solveSignature;
+    if(!signature||signature.net!==net||signature.od!==this.od||signature.year!==this.year||signature.fare!==Model.fareKey(this.fare)||signature.road!==this.roadVer||signature.habit!==(this.habitVer||0)){
+      P.solveSignature={net,od:this.od,year:this.year,fare:Model.fareKey(this.fare),road:this.roadVer,habit:this.habitVer||0};P.solveSteps=0;P.quiet=0;P.stable=false;P.reviewLimit=0;
+    }
+    const Z = this.Z, od = this.od, fn = this.fn, N = net ? net.N : 0;
     this.allocStatArrays(P);
     // 自动存档可能落在一次后台迭代中途，保留该步开始前的数据。
     // 读档、月结和预测期间不写这份状态，避免对八个时段重复分配数组。
@@ -2698,37 +2737,22 @@
       tHW: 0, tSC: 0, tSH: 0, tMD: 0, tLZ: 0, tHB: 0, mHW: 0, mSC: 0, mSH: 0, mMD: 0, mLZ: 0, mHB: 0, ind: 0, indM: 0 };
     const pT = new Float64Array(NPK), pM = new Float64Array(NPK);
     const skT = P.skimT, skK = P.skimK;
-    const acc = hasMetro ? net.acc : null;
-    const accOk = acc && acc.NZ === NZ && acc.facKey === fn.key;   // 接驳表与设施节点一致（城市刷新与网络同步之间的过渡状态下只用小区部分）
-    const kmPerCell = CFG.CELL_M / 1000;
     beginDest(P); P.zTrips.fill(0); P.zMetro.fill(0); P.zAccess.fill(0); P.zCW.fill(0); P.zCT.fill(0);
     P.zDest.fill(0); P.zDestM.fill(0); P.fIn.fill(0); P.fInM.fill(0); P.fOut.fill(0); P.fOutM.fill(0); P.fP.fill(0); P.fPM.fill(0);
     const bgn = P.bgDS && CM.BgNet ? CM.BgNet.forModel(this, prm) : null, bgS = new Float64Array(4);
     if (P.bgDS) { P.zBgR.fill(0); P.zBgF.fill(0); P.bgDS.fill(0); }
-    const blocks = this.zoneBlock;
     // The same directed OD can appear in several purpose flows. Cache only the winning
     // access-pair indices within this iteration, never rounded costs or stale results.
     // v3.7：每个有向小区对缓存 3 组进出站（Int8 编码）及其比例
     if (hasMetro && (!buf.choice || buf.choice.length !== lay.nCk * 3)) { buf.choice = new Int8Array(lay.nCk * 3); buf.chW = new Float32Array(lay.nCk * 3); }
     const choices = hasMetro ? buf.choice : null, chW = hasMetro ? buf.chW : null;
     if (choices) choices.fill(-2);
-    const t = od.t;
-    // 方式选择的输入与统计数组（每次迭代一次性组装，见 odOrigin）
-    const S = new Float64Array(13), fp = Model.fareParams(this.fare), bg = CM.Eras ? CM.Eras.bg(this.year) : null;
-    const K = { Z: Z, NZ: NZ, N: N, B: this.B, odStart: od.start, odDest: od.dest, t0: t[0], t1: t[1], t2: t[2], t3: t[3], t4: t[4], t5: t[5],
-      co: co, cr: cr, cO: new Float64Array(NPK), cR: new Float64Array(NPK), facW: facW, facWe: facWe, borderStart: firstLink < 0 ? Z + F : Z + firstLink, borderO, borderR, odOk: od.F === F && od.key === fn.key,
-      hostZ: hostZ, nx: nx, ny: ny, skT: skT, skK: skK, kmPerCell: kmPerCell, pkO: lay.pkO, pkR: lay.pkR, ckR: lay.ckR,
-      cpk: prm.cpk, park: prm.park, vot: prm.vot, carAccess: prm.carAccess, walkW: prm.walkW, occ: prm.occ, theta: prm.theta, fareFlat: this.fareFor(0),
-      fareKm0: fp.km0, fareStep: fp.step, fareInc: fp.inc, fareCap: fp.cap, fareTab: Model.fareTab(this.fare, this.year, prm.vot),
-      bgShare: bg ? bg.share * (1 - (net && CM.Takeover ? CM.Takeover.bgCut(net.C.net, this.year) : 0)) : 0, bgSpeed: bg ? bg.speed : 1, bgWait: bg ? bg.wait : 0, bgFare: bg ? bg.fare : 0, roadKeep: bg ? bg.keep : 0, bgRoad: bg && bg.road != null ? bg.road : -1, bgSlow: bg ? bg.slow || 1 : 1,
-      acc: acc, accOk: !!accOk, choices: choices, chW: chW, stTheta: CFG.choice.stTheta || 0.2, stGap: CFG.choice.stGap || 12, skimStore: store, gtS: store ? store.gt : null, tmS: store ? store.tm : null, kmS: store ? store.km : null, DS: store ? store.D : null,
-      perMin: IND.perMin, capSh: IND.cap.sh, capLz: IND.cap.lz,
-      habit: this.habit && this.habit.length === Z ? this.habit : null, habAsc: CFG.habit ? CFG.habit.asc : 0, habLite: CFG.habit ? CFG.habit.carLite : 0, hubAsc: CFG.choice.hubAsc || 0, hubFeed: CFG.choice.hubFeed || null, mAsc: CFG.choice.metroAsc || 0, service: metroService[p], feeder: CFG.choice.feeder,
-      hubEligible: Uint8Array.from(fn.list, f => f.T?.hub && !f.ext?.gate),
-      carDem: carDem, hasCar: hasCar, S: S, pT: pT, pM: pM, zTrips: P.zTrips, zMetro: P.zMetro, zAccess: P.zAccess, zCW: P.zCW, zCT: P.zCT, zJ: this.zJobs, blocks: blocks, desTot: P.desTot, desMetro: P.desMetro,
+    const S = new Float64Array(13);
+    const K = choiceInputs.call(this, net, P, p, prm, od, fn, bgn, store, choices, chW);
+    Object.assign(K, {
+      carDem: carDem, hasCar: hasCar, S: S, pT: pT, pM: pM, zTrips: P.zTrips, zMetro: P.zMetro, zAccess: P.zAccess, zCW: P.zCW, zCT: P.zCT, zJ: this.zJobs, blocks: this.zoneBlock, desTot: P.desTot, desMetro: P.desMetro,
       zDest: P.zDest, zDestM: P.zDestM, fIn: P.fIn, fInM: P.fInM, fOut: P.fOut, fOutM: P.fOutM, fP: P.fP, fPM: P.fPM,
-      bgNB: bgn ? bgn.NB : 0, bgG: bgn ? bgn.G : null, bgA: bgn ? bgn.A : null, bgF: bgn ? bgn.F : null, bgKM: bgn ? bgn.KM : null, bgZs: bgn ? bgn.zs : null, bgZg: bgn ? bgn.zg : null, bgZt: bgn ? bgn.zt : null, bgMax: bgn ? bgn.max : 0,
-      zBgR: bgn ? P.zBgR : null, zBgF: bgn ? P.zBgF : null, bgDS: bgn ? P.bgDS : null, bgS: bgn ? bgS : null };
+      zBgR: bgn ? P.zBgR : null, zBgF: bgn ? P.zBgF : null, bgDS: bgn ? P.bgDS : null, bgS: bgn ? bgS : null });
     let odDone = false;
     if (!this.syncSolve && OdPool.ready()) {
       const self = this, isPred = !!opts.pred || buf === this.predBuf, ep = isPred ? this.predEpoch : this.epoch;

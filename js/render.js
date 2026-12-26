@@ -4183,7 +4183,7 @@
     }
     // ---- 图层（线状） ----
     if (this.layer === 'cong') this.drawCongestion(ctx);
-    if (this.layer === 'flow') this.drawDesire(ctx);
+    if (this.layer === 'flow' && !ui?.zoneOD) this.drawDesire(ctx);
     if (this.layer === 'bgt' && CM.BgNet) CM.BgNet.draw(ctx, this, this.layerOpt.bgK || 'rail');   // 背景交通：铁路或渡轮的线路与车站（v2.9）
     if (this.layer === 'cover') this.drawCoverExtras(ctx, ui);
     // ---- 地铁 ----
@@ -4206,6 +4206,7 @@
     if (CM.Grid) CM.Grid.drawLabels(ctx, this);
     if (this.layer === 'dev' && this.layerFade > 0.5) this.drawDevLabels(ctx);
     if (this.hl) this.drawHighlight(ctx);
+    if (ui?.zoneOD) this.drawZoneOD(ctx, ui.zoneOD);
     if (ui && ui.drawOverlay) ui.drawOverlay(ctx, this);
     if (this.follow && agents) CM.Follow.drawPointer(ctx);
     // ---- 三维：本帧的地面、建筑、模型与地面位图交给 WebGL 绘制（补块任务进入下面的统一队列） ----
@@ -5264,6 +5265,102 @@
     ctx.drawImage(c.cv, 0, 0);
     ctx.restore();
   };
+  // 单小区的出行去向：面板提供排好序的快照，镜头变化时只投影这几个点。
+  // 先裁短伸出屏幕的线段，避免三维相机背后的点产生过大的曲线控制坐标。
+  function zoneArrow(a, b, w, h) {
+    const dx = b.x - a.x, dy = b.y - a.y;
+    let lo = 0, hi = 1;
+    for (const [p, d, max] of [[a.x, dx, w], [a.y, dy, h]]) {
+      if (!d) { if (p < 0 || p > max) return null; continue; }
+      const t0 = -p / d, t1 = (max - p) / d;
+      lo = Math.max(lo, Math.min(t0, t1)); hi = Math.min(hi, Math.max(t0, t1));
+    }
+    const len = Math.hypot(dx, dy), span = (hi - lo) * len;
+    if (!(span > 0.5)) return null;
+    return { x: a.x + dx * lo, y: a.y + dy * lo, tx: a.x + dx * hi, ty: a.y + dy * hi,
+      ux: dx / len, uy: dy / len, span, visible: hi === 1 };
+  }
+  Renderer.prototype.drawZoneOD = function (ctx, od) {
+    if (!Number.isFinite(od.x) || !Number.isFinite(od.y)) return;
+    const col = od.mode === 'metro' ? '#245DCE' : od.mode === 'car' ? '#C35318' : '#087F80';
+    const a = this.P(od.x, od.y, 0), items = od.items || [], arrows = [];
+    for (let i = 0; i < Math.min(5, items.length); i++) {
+      const d = items[i];
+      if (!(d.value > 0) || d.z === od.z || !Number.isFinite(d.x) || !Number.isFinite(d.y)) continue;
+      const line = zoneArrow(a, this.P(d.x, d.y, 0), this.w, this.h);
+      if (!line) continue;
+      line.rank = i + 1; line.focus = od.focusZ === d.z;
+      line.width = 2 + 3 * Math.sqrt(d.value / Math.max(d.value, items[0].value));
+      arrows.push(line);
+    }
+    ctx.save();
+    ctx.lineCap = ctx.lineJoin = 'round'; ctx.setLineDash([]);
+    const outline = (width) => {
+      ctx.strokeStyle = TH.halo; ctx.lineWidth = width + 3; ctx.stroke();
+      ctx.strokeStyle = col; ctx.lineWidth = width; ctx.stroke();
+    };
+    const circle = (x, y, r) => { ctx.beginPath(); ctx.arc(x, y, r, 0, 2 * Math.PI); };
+    // 按真实网格描边，箭头则从小区人口与岗位加权中心出发。
+    const sz = CFG.ZONE, cols = CFG.W / sz, x = od.z % cols * sz, y = Math.floor(od.z / cols) * sz;
+    const corners = [this.P(x, y, 0), this.P(x + sz, y, 0), this.P(x + sz, y + sz, 0), this.P(x, y + sz, 0)];
+    ctx.beginPath();
+    for (const p of corners) ctx.lineTo(p.x, p.y);
+    ctx.closePath(); ctx.fillStyle = col; ctx.globalAlpha = 0.14; ctx.fill();
+    ctx.globalAlpha = 1; outline(2);
+
+    // 近乎同向的曲线扇形展开；箭头沿曲线切线，短线留出起点与编号的间距。
+    const focused = arrows.some(e => e.focus);
+    arrows.sort((p, q) => Number(p.focus) - Number(q.focus) || q.rank - p.rank);
+    for (const e of arrows) {
+      const { x, y, tx, ty, ux, uy, span } = e;
+      let spread = 0;
+      for (const b of arrows) {
+        if (e === b || ux * b.ux + uy * b.uy < 0.92) continue;
+        const cross = uy * b.ux - ux * b.uy;
+        spread += Math.sign(Math.abs(cross) > 0.01 ? cross : e.rank - b.rank);
+      }
+      const arc = Math.min(span, 280) * (0.08 + spread * 0.1);
+      const bend = Math.sign(arc) * Math.max(Math.abs(arc), Math.min(24, 46 - span));
+      const cx = (x + tx) / 2 - uy * bend, cy = (y + ty) / 2 + ux * bend;
+      const width = e.width + (e.focus ? 1.4 : 0);
+      ctx.globalAlpha = focused && !e.focus ? 0.46 : 1;
+      ctx.beginPath(); ctx.moveTo(x, y); ctx.quadraticCurveTo(cx, cy, tx, ty); outline(width);
+      // 曲线中点切线与两点连线平行。以此为箭头中心，终点始终对应真实的小区位置。
+      const mx = (x + tx + 2 * cx) / 4, my = (y + ty + 2 * cy) / 4;
+      const r = Math.min(4.8 + width * 0.6, Math.max(4, span * 0.12));
+      ctx.beginPath(); ctx.moveTo(mx + ux * r, my + uy * r);
+      ctx.lineTo(mx - (ux + uy) * r, my - (uy - ux) * r);
+      ctx.lineTo(mx - (ux - uy) * r, my - (uy + ux) * r);
+      ctx.closePath(); ctx.strokeStyle = TH.halo; ctx.lineWidth = 2.5; ctx.stroke(); ctx.fill();
+    }
+    // 近邻小区的编号错开放置，用引线标回实际终点；屏幕外的目的地只画流向。
+    ctx.globalAlpha = 1; ctx.font = TYPE.placeMajor; ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+    const used = [];
+    for (let i = arrows.length - 1; i >= 0; i--) {
+      const e = arrows[i];
+      if (!e.visible) continue;
+      const bearing = Math.atan2(e.uy, e.ux);
+      let px = e.tx, py = e.ty;
+      for (let j = 0; j <= 32; j++) {
+        const angle = bearing + (j - 1) * Math.PI / 4, offset = 30 * Math.ceil(j / 8);
+        px = U.clamp(e.tx + Math.cos(angle) * offset, 16, this.w - 16);
+        py = U.clamp(e.ty + Math.sin(angle) * offset, 16, this.h - 16);
+        if (Math.hypot(px - a.x, py - a.y) >= 36 && used.every(p => Math.hypot(p.x - px, p.y - py) >= 27)) break;
+      }
+      used.push({ x: px, y: py });
+      if (Math.hypot(px - e.tx, py - e.ty) > 10) {
+        ctx.beginPath(); ctx.moveTo(e.tx, e.ty); ctx.lineTo(px, py); outline(1.3);
+        circle(e.tx, e.ty, 3); ctx.fillStyle = col; ctx.fill();
+      }
+      if (e.focus) { circle(px, py, 14); outline(2); }
+      circle(px, py, 10.5); ctx.fillStyle = col; ctx.fill(); ctx.strokeStyle = '#fff'; ctx.lineWidth = 2; ctx.stroke();
+      ctx.fillStyle = '#fff'; ctx.fillText(String(e.rank), px, py + 0.5);
+    }
+    circle(a.x, a.y, 7); ctx.fillStyle = '#fff'; ctx.fill(); outline(3);
+    circle(a.x, a.y, 3); ctx.fillStyle = col; ctx.fill();
+    ctx.restore();
+  };
+
   // 出行方向图层：按片区（城市区域；老城区再分为越秀、东山、荔湾）汇总当前时段的出行，每个片区画出它最主要的出行方向
   // （第二方向接近最主要方向时也画出）：箭头从片区中心指向目的片区，尖端标出目的地。放置时按流量从大到小依次尝试缩短、
   // 小角度偏转，尽量不与其他箭头、片区名称重叠。新区域开放、城市发展后流向随之变化；箭头中间的蓝色部分是乘地铁的比例。
