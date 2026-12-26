@@ -140,6 +140,7 @@
   <script src="js/simplan.js"></script>
   <script src="js/game.js"></script>
   <script src="js/build-batch.js"></script>
+  <script src="js/annual.js"></script>
   <script src="js/milestones.js"></script>
   <script src="js/sim-stamp.js"></script>
   <script src="js/traffic-cache.js"></script>
@@ -181,6 +182,7 @@
   <script src="js/soundscape.js"></script>
   <script src="js/tools.js"></script>
   <script src="js/ui.js"></script>
+  <script src="js/annual-view.js"></script>
   <script src="js/screens.js"></script>
   <script src="js/sketch.js"></script>
   <script src="js/pages.js"></script>
@@ -299,19 +301,21 @@
     // 先并发下载，再按依赖顺序执行。网络错误只重试缺失的文件，避免后续模块在依赖缺失时运行。
     // GitHub Pages 直接发布源码。样式和脚本按内容更新版本，避免 Safari 混用新旧模块。
     const versions = {
-      'css/style.css': '5bc3e826af4d74ba',
+      'css/style.css': '148e6028f26d4458',
+      'js/annual-view.js': 'bca6841420650f9e',
+      'js/annual.js': '21562ad093af19f3',
       'js/build-batch.js': '721fcb57bc24e068',
-      'js/economy.js': '3c82513ddd727e3d',
-      'js/game.js': 'e4398981676c3563',
+      'js/economy.js': '885a21302437ce8b',
+      'js/game.js': 'b86379368f8f241b',
       'js/opsapp.js': '3f056e7a3e942eb1',
-      'js/pages.js': '34e830cf0195c367',
+      'js/pages.js': 'aff2f592a9ee66b2',
       'js/render.js': '2966414be5a8f47d',
-      'js/screens.js': '64a91328785473d1',
-      'js/sim-stamp.js': 'ca6949d0348c94ad',
+      'js/screens.js': '234374a534e42167',
+      'js/sim-stamp.js': '1d1837ddd77072c1',
       'js/sim.js': '843026c93088e854',
       'js/sound.js': '1c4301e2a992cc9a',
       'js/tools.js': '23220575aecb4c3c',
-      'js/ui.js': '6e6573b62055eab2',
+      'js/ui.js': 'a6ef5d8c7dfbe425',
       'js/zone-od.js': '46e9f5b6e4d1e6d5'
     };
     const versioned = src => versions[src] ? src + '?v=' + versions[src] : src;
