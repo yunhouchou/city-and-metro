@@ -194,6 +194,8 @@
     this.ptr = { id: e.pointerId, x: e.clientX, y: e.clientY, sx: e.clientX, sy: e.clientY, button: e.button, moved: false, t: performance.now() };
     if (e.button === 1) { this.ptr.pan = true; e.preventDefault(); return; }
     if (this.R.is3D() && (e.button === 2 || (e.button === 0 && e.altKey))) { this.ptr.orbit = true; return; }
+    // 分批建设只拾取地图上的站、段，保留拖动平移与双指缩放。
+    if (this.pickingBatch()) { this.ptr.batch = true; return; }
     if (e.button === 0 && e.shiftKey && this.tool === 'demolish' && !g.jumping) { this.ptr.box = true; return; }   // 拆除工具：Shift + 拖动框选
     // 延长手柄：进入绘线，拖到目标位置松开即连线（只点击则从该端点开始逐站绘制）
     const point = this.pointInput(e);
@@ -258,7 +260,7 @@
     if (!p || p.id !== e.pointerId) return;
     if (!g || this.ui.blocking()) { this.cancelDrag(); return; }
     // 触屏可能合并最后几次移动，只在 pointerup 给出最终落点。
-    if (this.drag && !p.moved && movedEnough(p, e)) p.moved = true;
+    if ((this.drag || p.batch) && !p.moved && movedEnough(p, e)) p.moved = true;
     // 捕获指针后，拖到工具栏上松手仍会收到地图的 pointerup。放弃本次拖动，避免在按钮下落站或改线。
     if (e.pointerType === 'touch' && p.moved && (this.platDrag || this.drag || p.extending) &&
         document.elementFromPoint(e.clientX, e.clientY) !== this.R.cv) {
@@ -284,9 +286,10 @@
     if (p.box && p.moved) { const b = this.boxSel; this.boxSel = null; if (b && (b.stations.length || b.segs.length)) this.ui.addMulti(b.stations, b.segs); return; }
     if (p.pan && p.moved) return;
     if (p.orbit && p.moved) return;   // 拖动旋转结束，不当作点击
+    if (p.batch && !this.pickingBatch()) return;   // 指针按下后面板已关闭
     if (p.button === 2) { this.onRight(e); return; }
     // 选择工具下点击行驶中的列车：进入跟随模式（车站优先）
-    if (p.button === 0 && !p.moved && this.tool === 'select' && !this.pickingZone() && CM.Follow && !this.R.pickStation(e.clientX, e.clientY)) { const tr = CM.Follow.pick(e.clientX, e.clientY); if (tr) { CM.Follow.start(tr); return; } }
+    if (p.button === 0 && !p.moved && this.tool === 'select' && !this.pickingBatch() && !this.pickingZone() && CM.Follow && !this.R.pickStation(e.clientX, e.clientY)) { const tr = CM.Follow.pick(e.clientX, e.clientY); if (tr) { CM.Follow.start(tr); return; } }
     if (p.button === 0 && !p.moved) {
       const point = this.pointInput(e);
       this.onClick(e.clientX, e.clientY, this.tool === 'line' ? point === 'virtual' : e.shiftKey || e.altKey, e.ctrlKey || e.metaKey || e.shiftKey, point === 'bend', e.pointerType === 'touch');
@@ -512,12 +515,15 @@
   Tools.prototype.pickingZone = function () {
     return this.tool === 'select' && (this.ui.layer === 'flow' || !!this.ui.zoneOD);
   };
+  Tools.prototype.pickingBatch = function () {
+    return typeof this.ui.batchPick === 'function' && this.ui.topIs(['batch']);
+  };
   Tools.prototype.updateHover = function (sx, sy, mod, bend) {
     const g = this.game(), R = this.R;
     let w = this.world(sx, sy, this.buildH());
     this.cursor = { sx: sx, sy: sy, x: w.x, y: w.y, mod: mod, bend: bend }; this.cursorOut = false;
     this.snapPt = null;
-    if (!mod && this.pickingZone()) {
+    if (this.pickingBatch() || (!mod && this.pickingZone())) {
       this.hover = this.hint = this.portalHover = null;
       this.ui.setTooltip(null);
       R.cv.style.cursor = 'var(--cur-crosshair)';
@@ -715,7 +721,7 @@
   // 选中线路时，在线路端点显示延长手柄（选择 / 修改工具）
   Tools.prototype.extendHandles = function () {
     const g = this.game(), R = this.R, lid = this.ui.highlightLine;
-    if (!g || g.jumping || !lid || this.pickingZone() || (this.tool !== 'select' && this.tool !== 'edit')) return [];
+    if (!g || g.jumping || !lid || this.pickingBatch() || this.pickingZone() || (this.tool !== 'select' && this.tool !== 'edit')) return [];
     const net = this.net(), line = net.lines[lid];
     if (!line) return [];
     const tp = M.lineTopo(net, lid);
@@ -938,6 +944,18 @@
   Tools.prototype.onClick = function (sx, sy, mod, multiKey, bend, touch = false) {
     const g = this.game(), R = this.R;
     if (g.jumping) return;
+    if (this.pickingBatch()) {
+      const net = g.draft?.net;
+      if (!net) return;
+      const sid = R.pickStation(sx, sy);
+      if (sid && net.stations[sid] && this.ui.batchPick('station', sid)) return;
+      const id = R.pickSegment(sx, sy, touch ? 12 : 7);
+      if (id && net.segments[id] && !this.ui.batchPick('seg', id)) {
+        // 已建轨道可能盖住草案的共线区段。
+        for (const other of M.coTrackSegs(net, net.segments[id])) if (this.ui.batchPick('seg', other.id)) break;
+      }
+      return;
+    }
     let w = this.world(sx, sy, this.buildH());
     // 出行图层按地面位置取小区，触屏无需在车站、列车和道路之间找空隙。
     if (!multiKey && !mod && this.pickingZone()) {
@@ -1200,6 +1218,7 @@
     return true;
   };
   Tools.prototype.onRight = function (e) {
+    if (this.pickingBatch()) return;
     if (this.tool === 'line') this.endChain();
     else if (this.tool === 'demolish') { if (this.ui.multi) this.ui.clearMulti(); }
     else if (this.tool === 'measure') { const m = this.meas; if (m.pts.length >= 2 && !m.done) m.done = true; else this.clearMeasure(); this.updateHover(e.clientX, e.clientY, false); }
@@ -1208,7 +1227,7 @@
   };
   Tools.prototype.onDbl = function (e) {
     const g = this.game(); if (!g) return;
-    if (this.pickingZone()) return;
+    if (this.pickingBatch() || this.pickingZone()) return;
     // 选择工具下双击车站：打开车站详情并直接编辑站名
     if (this.tool === 'select') {
       const st = this.R.pickStation(e.clientX, e.clientY);
@@ -1607,10 +1626,23 @@
     }
     ctx.restore();
   };
+  function drawSelection(ctx, R, net, mu) {
+    if (!mu) return;
+    ctx.lineCap = 'round'; ctx.lineJoin = 'round';
+    mu.segs.forEach(function (id) { if (R.segPx && R.segPx.get(id)) { ctx.strokeStyle = 'rgba(30,136,229,0.45)'; ctx.lineWidth = R.lineWidthPx() + 9; R.strokeArr(ctx, R.segPx.get(id)); } });
+    mu.stations.forEach(function (sid) {
+      const s = net.stations[sid]; if (!s) return;
+      const q = R.P(s.x, s.y, R.trackH(s.type));
+      ctx.fillStyle = 'rgba(30,136,229,0.18)'; ctx.strokeStyle = '#1e88e5'; ctx.lineWidth = 2.5;
+      ctx.beginPath(); ctx.arc(q.x, q.y, 13, 0, Math.PI * 2); ctx.fill(); ctx.stroke();
+    });
+  }
   Tools.prototype.drawOverlay = function (ctx, R) {
     this.tagPrev = this.tagRect; this.tagRect = null;
     const g = this.game(); if (!g) return;
     const net = this.net();
+    // 本批高亮独立于普通多选，不能触发拆除预览，也不叠加整份草案的冲突。
+    if (this.pickingBatch()) return drawSelection(ctx, R, net, this.ui.batchHighlight);
     if (this.tool === 'measure') this.drawMeasure(ctx, R);
     const cur = this.cursor;
     this.drawLockHover(ctx, R, performance.now());
@@ -1747,17 +1779,7 @@
       if (n) tag(ctx, (b.x0 + b.x1) / 2, Math.max(16, b.y0 - 16), '选中 ' + n + ' 项', 'rgba(214,48,49,0.92)');
     }
     // 多选高亮（拆除工具的多选已在上面按拆除预览标红）
-    const mu = this.tool === 'demolish' ? null : this.ui.multi;
-    if (mu) {
-      ctx.lineCap = 'round'; ctx.lineJoin = 'round';
-      mu.segs.forEach(function (id) { if (R.segPx && R.segPx.get(id)) { ctx.strokeStyle = 'rgba(30,136,229,0.45)'; ctx.lineWidth = R.lineWidthPx() + 9; R.strokeArr(ctx, R.segPx.get(id)); } });
-      mu.stations.forEach(function (sid) {
-        const s = net.stations[sid]; if (!s) return;
-        const q = R.P(s.x, s.y, R.trackH(s.type));
-        ctx.fillStyle = 'rgba(30,136,229,0.18)'; ctx.strokeStyle = '#1e88e5'; ctx.lineWidth = 2.5;
-        ctx.beginPath(); ctx.arc(q.x, q.y, 13, 0, Math.PI * 2); ctx.fill(); ctx.stroke();
-      });
-    }
+    if (this.tool !== 'demolish') drawSelection(ctx, R, net, this.ui.multi);
     // 延长手柄
     for (const hd of this.extendHandles()) {
       ctx.strokeStyle = hd.color; ctx.lineWidth = 2; ctx.setLineDash([3, 3]);

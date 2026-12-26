@@ -44,6 +44,7 @@
   UI.weekdayName = function (ck) { const w = new Date(Date.UTC(ck.y, ck.m - 1, ck.d)).getUTCDay(); return ['周日', '周一', '周二', '周三', '周四', '周五', '周六'][w] + (w === 0 || w === 6 ? '（周末）' : ''); };
   // 详情页图标与配色
   const PAGE_ICON = {
+    batch: ['hammer', 'b-teal'],
     build: ['hammer', 'b-blue'], station: ['station', 'b-teal'], line: ['route', 'b-blue'], road: ['car', 'b-orange'], zone: ['map', 'b-slate'],
     finance: ['coin', 'b-gold'], tasks: ['flag', 'b-violet'], date: ['clock', 'b-teal'], saves: ['save', 'b-blue'], help: ['help', 'b-slate'], data: ['info', 'b-slate'],
     metric: ['chart', 'b-blue'], multi: ['layers', 'b-blue'], facility: ['pin', 'b-orange'], guide: ['book', 'b-green'],
@@ -1370,6 +1371,7 @@
   // 切换工具：不再占用右侧面板，工具选项显示在底部工具条上方
   UI.prototype.onToolChange = function (t) {
     snd('tool');
+    if (this.batchPick && t !== 'select') this.closePanel(true);
     if (this.zoneOD && t !== 'select') this.closePanel(true);
     this.toolopts.classList.remove('folded');
     if (this.compact() && this.g() && !this.g().tutorial && ['station','line','edit','demolish'].includes(t) &&
@@ -1619,7 +1621,7 @@
   // ======================== 草案栏 ========================
   UI.prototype.renderDraftbar = function () {
     const g = this.g(); const bar = this.draftbar;
-    if (!g || !g.draft) { bar.classList.add('hidden'); this._dbKey = null; this._dbEval = null; return; }
+    if (!g || !g.draft || this.batchPick) { bar.classList.add('hidden'); this._dbKey = null; this._dbEval = null; return; }
     const ev = g.draftEval(), can = g.canConfirm();
     const key = g.draft.ver + '|' + (g.fleet && g.fleet.ver) + '|' + g.clock.y + '|' + can.ok + '|' + Math.round(g.econ.funds) + '|' + g.draft.pred.state + '|' + g.draft.undo.length + '|' + g.draft.redo.length;
     if (key === this._dbKey && ev === this._dbEval) return;
@@ -1633,7 +1635,9 @@
           h('span', { class: 'pulse' }), h('b', null, '草案'), h('span', { class: 'muted' }, n + ' 项'), h('span', { class: 'cost' }, ic('coin'), U.fmtMoney(ev.total))),
         ev.conflicts.length ? h('button', { class: 'cfbadge', 'data-tip': '查看冲突位置与解决办法', onclick: function () { self.showConflicts(); } }, ic('error'), ev.conflicts.length + ' 处冲突') : null,
         ev.warnings.length && !ev.conflicts.length ? h('button', { class: 'cfbadge warn', 'data-tip': '查看提示', onclick: function () { self.open['dr-warn'] = true; self.openPage('build', null, { root: true }); } }, ic('warn'), ev.warnings.length) : null,
-        this.archaeoChip(g, ev)),
+        this.archaeoChip(g, ev),
+        ev.changed && g.buildOptions ? h('button', { class: 'btn sm ghost batch-open', 'data-tip': '选择本次建设的区间或车站，其余保留在草案里', onclick: () => this.openBatch() },
+          CM.Settings.get('language') === 'en' ? 'Build part' : '分批建设') : null),
       h('span', { class: 'db-sep' }),
       h('button', { class: 'iconbtn', 'data-tip': '撤销', 'data-act': 'build.undo', onclick: function () { self.undo(); }, disabled: !g.draft.undo.length }, ic('undo')),
       h('button', { class: 'iconbtn', 'data-tip': '重做', 'data-act': 'build.redo', onclick: function () { self.redo(); }, disabled: !g.draft.redo.length }, ic('redo')),
@@ -1667,7 +1671,7 @@
   UI.prototype.refreshObjectPage = function () {
     const top = this.stack[this.stack.length - 1];
     if (!top) return;
-    if (['build', 'station', 'line', 'multi'].indexOf(top.kind) < 0) return;
+    if (['build', 'batch', 'station', 'line', 'multi'].indexOf(top.kind) < 0) return;
     const a = document.activeElement;
     if (a && this.rBody.contains(a) && (a.tagName === 'INPUT' || a.tagName === 'TEXTAREA')) { this._pendingRefresh = true; return; }
     this.renderPage(false);
@@ -1682,18 +1686,22 @@
     const el = this.rBody.querySelector('.cf-list');
     if (el) el.scrollIntoView({ behavior: 'smooth', block: 'start' });
   };
-  UI.prototype.confirmDraft = function () {
+  UI.prototype.confirmDraft = function (batch) {
     const g = this.g();
+    // 分批面板中，快捷键不能意外确认整份草案。
+    if (this.batchPick && !batch?.keys) return;
+    if (batch?.keys && (!this.batchPick || !this.topIs(['batch']))) return;
     // 记录新增的线路、车站与区段，用于建成反馈
-    const dn = g.draft ? g.draft.net : null, on = g.net;
+    const dn = batch?.net || (g.draft ? g.draft.net : null), on = g.net;
     const newLines = [], newSt = [], newSeg = [];
     if (dn) {
       for (const id in dn.lines) if (!on.lines[id]) newLines.push(dn.lines[id]);
       for (const id in dn.stations) if (!on.stations[id]) newSt.push(dn.stations[id]);
       for (const id in dn.segments) if (!on.segments[id]) newSeg.push(dn.segments[id]);
     }
-    const r = g.confirmDraft();
-    if (!r.ok) { this.toast(r.reason, 'bad'); snd('error'); return; }
+    const r = batch?.keys ? g.confirmBatch(batch.keys, batch) : g.confirmDraft();
+    if (!r.ok) { this.toast(r.reason, 'bad'); snd('error'); if (batch?.keys) this.rerenderPage(); return; }
+    if (batch?.keys && this.topIs(['batch'])) this.closePanel(true);
     // 通车音效按新建区段所属线路车辆的型式（v3.6）：有轨电车、轻轨、胶轮车各一套，混建时取段数最多的一种
     let bs = 'build'; const FL = CM.Fleet;
     if (FL && FL.formForLine && newSeg.length) { const LF = FL.lineForms(g), cnt = {}; let bn = 0; for (const s of newSeg) { const k = FL.sfxOf(FL.formForLine(g, s.line, g.net.lines[s.line], LF)); cnt[k] = (cnt[k] || 0) + 1; if (cnt[k] > bn) { bn = cnt[k]; bs = 'build' + k; } } }
@@ -2187,6 +2195,7 @@
   UI.prototype.closePanel = function (silent) {
     if (!silent && this.stack.length) snd('close');
     this.stack = []; this.live = []; this.multi = null; this.roadFlow = null;
+    this.clearBatch();
     this.setZoneOD(null);
     if (this.right.contains(document.activeElement)) document.activeElement.blur();
     this.right.inert = true;
@@ -2208,6 +2217,7 @@
     const top = this.stack[this.stack.length - 1];
     if (!top || !this.g()) { this.closePanel(true); return; }
     this.live = []; this.roadFlow = null;
+    if (top.kind !== 'batch') this.clearBatch();
     if (this.zoneOD && (top.kind !== 'zone' || !top.odMode)) this.setZoneOD(null);
     // 网络刚变化、车站客流尚未按新网络统计时渲染的页面：统计完成后自动重绘一次（见 tick）
     this.pageDailyStale = !!this.g().model.dailyStale;
@@ -2406,6 +2416,113 @@
   UI.prototype.flyTo = function (x, y, z) { this.R.flyTo(x, y, z || Math.max(this.R.cam.zoom, 22)); };
 
   // ======================== 页面：建设 ========================
+  UI.prototype.clearBatch = function () {
+    if (!this.batchPick) return;
+    this.batchPick = this.batchHighlight = null;
+    this.renderDraftbar();
+  };
+  UI.prototype.openBatch = function () {
+    const g = this.g(), t = this.tools;
+    if (!g?.draft || !g.buildOptions) return;
+    if (g.draft.liveSnap || t.bends.length) { this.toast('请先结束拖动，或把正在绘制的区间接到车站。', 'info'); return; }
+    t.setTool('select');
+    this.selection = this.multi = this.highlightLine = this.hoverConflict = null;
+    this.openPage('batch', null, { root: true });
+  };
+  UI.prototype.page_batch = function () {
+    const g = this.g(), d = g.draft, page = this.stack[this.stack.length - 1];
+    if (!d || (page.owner && page.owner !== d)) return null;
+    page.owner = d;
+    const opts = g.buildOptions(), net = d.net;
+    const en = CM.Settings.get('language') === 'en', tr = (cn, english) => en ? english : cn;
+    const el = h('div', { class: 'batch-panel' }), buttons = [], lineButtons = [];
+    const keys = new Set(opts.items.map(i => i.key));
+    const selected = page.selected = new Set([...(page.selected || [])].filter(k => keys.has(k)));
+    const summary = h('b'), cost = h('strong', { class: 'num' });
+    const hint = h('div', { class: 'batch-hint', role: 'status' });
+    const clear = h('button', { class: 'btn sm ghost', onclick: () => { selected.clear(); refresh(); } }, tr('清空选择', 'Clear'));
+    let quote;
+    const confirm = h('button', { class: 'btn primary batch-confirm', onclick: () => {
+      if (!quote || !quote.ok || !el.isConnected) return;
+      this.confirmDraft({ keys: [...selected], net: quote.net, draft: d, ver: quote.ver, total: quote.ev.total });
+    } }, ic('hammer', 16), tr('确认本批', 'Build selection'));
+    el.append(h('div', { class: 'batch-total' },
+      h('div', { class: 'row between' }, summary, cost), hint, h('div', { class: 'row' }, clear, confirm)),
+      h('div', { class: 'note batch-note' }, tr('点地图或下方列表选择。区间自动带上所需新站，未选工程留在草案里。', 'Tap the map or list. Required new stops are included. Other work stays in the draft.')));
+    const toggle = key => {
+      if (!keys.has(key)) return false;
+      if (selected.has(key)) selected.delete(key); else selected.add(key);
+      refresh(); return true;
+    };
+    const row = item => {
+      const btn = h('button', { class: 'batch-item', onclick: () => toggle(item.key) },
+        h('span', { class: 'batch-check', 'aria-hidden': 'true' }), h('span', null, item.label));
+      btn.dataset[item.kind] = item.id;
+      buttons.push([btn, item]); return btn;
+    };
+    const groups = new Map();
+    for (const item of opts.items) if (item.kind === 'segment') {
+      if (!groups.has(item.line)) groups.set(item.line, []);
+      groups.get(item.line).push(item);
+    }
+    for (const [lid, items] of groups) {
+      const l = net.lines[lid], block = h('div', { class: 'batch-group' });
+      const ctl = h('button', { class: 'batch-line', 'data-line': lid, onclick: () => {
+        const all = items.every(i => selected.has(i.key));
+        for (const i of items) if (all) selected.delete(i.key); else selected.add(i.key);
+        refresh();
+      } }, h('i', { style: { background: AX.line(l) } }), h('b', null, l.name), h('span'));
+      lineButtons.push([ctl, items]); block.appendChild(ctl);
+      // 按交路顺序展示，同一支线的公共区间只出现一次。
+      const order = new Map();
+      for (const rt of M.lineTopo(net, lid).routes) for (const ref of rt.segs) if (!order.has(ref.id)) order.set(ref.id, order.size);
+      items.sort((a, b) => (order.get(a.id) ?? Infinity) - (order.get(b.id) ?? Infinity));
+      for (const item of items) block.appendChild(row(item));
+      el.appendChild(block);
+    }
+    for (const [kind, label] of [['station', tr('单独选站', 'Stations')], ['link', tr('换乘通道', 'Transfer passages')], ['line', tr('线路调整', 'Line changes')]]) {
+      const items = opts.items.filter(o => o.kind === kind);
+      if (items.length) el.append(h('div', { class: 'batch-group' }, h('b', { class: 'batch-caption' }, label), ...items.map(row)));
+    }
+    if (opts.deferred || !opts.items.length) el.appendChild(h('div', { class: 'note' },
+      tr('拆除、合并或拆分线路等关联改动留在原草案中。请在完成其他批次后，核对剩余工程再整份确认。', 'Demolitions and network restructuring stay in the draft. Review and confirm them together after the other phases.')));
+    const empty = tr('未选工程', 'Nothing selected');
+    let stamp;
+    const version = () => [d.ver, g.clock.y, g.fleet?.ver, g.econ.funds, g.econ.capex, !!g.pending, !!g.jumping].join('/');
+    const refresh = () => {
+      stamp = version();
+      quote = selected.size ? g.previewBatch([...selected]) : null;
+      if (quote) quote.ver = d.ver;
+      const stations = quote?.stations || new Set(), segs = quote?.segs || new Set();
+      this.batchHighlight = { stations, segs };
+      const n = [...stations].filter(id => !M.isVirt(net.stations[id])).length;
+      const included = quote?.chosen || selected;
+      for (const [btn, item] of buttons) {
+        const direct = selected.has(item.key);
+        const auto = !direct && (included.has(item.key) || (item.kind === 'station' && !g.net.stations[item.id] && stations.has(item.id)));
+        btn.setAttribute('aria-pressed', String(direct || auto));
+        btn.classList.toggle('auto', auto);
+        btn.disabled = auto;
+      }
+      for (const [ctl, items] of lineButtons) {
+        const all = items.every(i => selected.has(i.key));
+        ctl.setAttribute('aria-pressed', String(all));
+        ctl.lastChild.textContent = all ? tr('取消全选', 'Clear line') : tr('全选区间', 'Select line');
+      }
+      summary.textContent = !quote ? empty : tr(segs.size + ' 段 · 涉及 ' + n + ' 站', segs.size + ' sections · ' + n + ' stops');
+      cost.textContent = quote?.ev ? U.fmtMoney(quote.ev.total) : '—';
+      confirm.disabled = !quote?.ok; clear.disabled = !selected.size;
+      hint.classList.toggle('bad', !!quote && !quote.ok);
+      hint.textContent = !quote ? tr('可选整条线，也可只建其中几站。', 'Select a line or individual sections.') :
+        !quote.ok ? quote.ev?.conflicts[0]?.msg || quote.reason :
+        tr('费用包含所需配车。浅色勾选项会一同建设。', 'Includes required trains. Faded checks indicate dependencies.');
+    };
+    this.batchPick = (kind, id) => el.isConnected && toggle((kind === 'seg' ? 'segment' : 'station') + ':' + id);
+    this.renderDraftbar();
+    refresh();
+    this.live.push(() => { if (el.isConnected && stamp !== version()) refresh(); });
+    return { title: tr('分批建设', 'Build in phases'), el };
+  };
   UI.prototype.page_build = function () {
     const g = this.g(), self = this;
     const el = h('div');
@@ -2414,6 +2531,8 @@
       return { title: '建设草案', el: el };
     }
     const ev = g.draftEval();
+    if (ev.changed && g.buildOptions) el.appendChild(h('button', { class: 'btn batch-detail', onclick: () => this.openBatch() },
+      ic('hammer', 16), CM.Settings.get('language') === 'en' ? 'Choose work for this phase' : '分批建设 · 选择本次工程', ic('chev', 14)));
     if (ev.conflicts.length) el.appendChild(this.conflictBlock(ev));
     else if (ev.changed) el.appendChild(this.callout('good', 'good', '没有冲突，可以确认建设。'));
     const nAdd = ev.changes.add.length, nMod = ev.changes.mod.length, nDel = ev.changes.del.length;

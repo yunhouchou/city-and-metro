@@ -899,9 +899,12 @@
   };
 
   // ---------------- 建设草案 ----------------
+  Game.prototype.newDraft = function (net) {
+    return { net: net || M.clone(this.net), base: M.netBase(this.net), undo: [], redo: [], ver: 1, evalVer: -1, eval: null, compiled: null, compVer: -1, pred: { state: 'idle' } };
+  };
   Game.prototype.ensureDraft = function () {
     if (!this.draft) {
-      this.draft = { net: M.clone(this.net), base: M.netBase(this.net), undo: [], redo: [], ver: 1, evalVer: -1, eval: null, compiled: null, compVer: -1, pred: { state: 'idle' } };
+      this.draft = this.newDraft();
       this.emit('draft');
     }
     return this.draft;
@@ -1117,7 +1120,7 @@
         this.impactReport = { status: 'waiting', at: [this.clock.y, this.clock.m] };
       }
     }
-    this.draft = null;
+    this.draft = d.batchRemainder ? this.remainingDraft(d.batchRemainder, netBefore) : null;
     this.logEvent({ tag: '建设', title: '建设完成并投入运营', desc: summary + (ev.total > 0 ? '，费用 ' + U.fmtMoney(ev.total) : '，无费用') });
     this.tasks?.quickCheck?.(this).forEach((o) => this.logTask(o));
     if (CM.Milestones) CM.Milestones.onNetwork(this);
