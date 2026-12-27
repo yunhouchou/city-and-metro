@@ -5,6 +5,7 @@
   const U = CM.U, CFG = CM.CFG;
   const P = CFG.saves.prefix;
   const IDX = P + 'index';
+  const DRAFT = P + 'resumeDraft';
   const OPEN_TIMEOUT = 5000, TRANSACTION_TIMEOUT = 10000, CACHE_TIMEOUT = 5000;
 
   // ---------------- 存储后端 ----------------
@@ -131,6 +132,35 @@
   }
 
   const Save = {};
+  // iPad 切后台时，IndexedDB 的事务可能还没完成。只暂存最近一份草案，
+  // 绑定具体存档正文及正式线网。仅「继续游戏」可用，不改写手动档和备份。
+  function readDraft() {
+    try { return JSON.parse(localStorage.getItem(DRAFT)); } catch (e) { return null; }
+  }
+  Save.clearDraft = function (gameId, key) {
+    const d = readDraft();
+    if (d && d.gameId === gameId && (!key || d.key === key)) {
+      try { localStorage.removeItem(DRAFT); } catch (e) { /* 不影响正常存档 */ }
+    }
+  };
+  Save.checkpointDraft = function (game, base) {
+    if (!base?.key || game.backupFailed || game.draft?.liveSnap) return false;
+    try {
+      const index = readIndex(true), slot = index.slots[base.slotId];
+      const updated = index.games[game.id]?.updatedAt;
+      if (!slot || slot.key !== base.key || slot.gameId !== game.id || slot.kind === 'backup' || updated !== base.updatedAt ||
+          U.fnv(JSON.stringify(game.net)) !== base.netHash) return false;
+      const body = JSON.stringify(game.draftSnapshot());
+      // null 也要记录，防止「放弃」后立即刷新又出现旧草案。
+      localStorage.setItem(DRAFT, JSON.stringify({ gameId: game.id, slotId: slot.slotId, key: slot.key,
+        updated, at: Math.max(Date.now(), updated), checksum: U.fnv(body), body }));
+      return true;
+    } catch (e) { return false; } // 仍可用常规保存
+  };
+  function matchesDraft(d, slot, updated) {
+    return d && slot && d.key === slot.key && d.gameId === slot.gameId && d.slotId === slot.slotId &&
+      d.updated === updated && typeof d.body === 'string' && d.checksum === U.fnv(d.body);
+  }
   let writeTail = Promise.resolve(), writeSeq = 0, lastSavedAt = 0;
   // 只跟踪仍在排队的保存，操作完成即释放；删除 / 改名先于数据写入开始时同样有效。
   const pendingWrites = new Set();
@@ -217,7 +247,8 @@
         meta.store = where; idx2.slots[slotId] = meta;
         try { writeIndex(idx2); } catch (e) { store.del(key, where); throw e; }
         if (old && old.key && old.key !== key) store.del(old.key, old.store);
-        return { ok: true, slotId: slotId, savedAt: env.savedAt, size: str.length };
+        Save.clearDraft(snap.id);
+        return { ok: true, slotId: slotId, key, savedAt: env.savedAt, size: str.length };
       });
     }).catch(function (e) { return { ok: false, error: errMsg(e) }; }).then(function (result) {
       if (trafficSnapshot && result.ok) {
@@ -254,7 +285,12 @@
     return games;
   };
   Save.latest = function (mapId) {
-    const g = Save.list(mapId)[0];
+    const games = Save.list(mapId), g = games[0], d = readDraft();
+    if (d && g && d.at >= g.latest) {
+      const game = games.find(x => x.gameId === d.gameId);
+      const slot = game?.slots.find(s => s.slotId === d.slotId);
+      if (matchesDraft(d, slot, game?.updatedAt)) return slot;
+    }
     return g ? g.slots[0] : null;
   };
   Save.slotInfo = function (slotId) {
@@ -417,9 +453,11 @@
   }
   // 载入：旧交通模型的存档（v1.8 及更早）或旧地图版本的存档（地图范围扩展前）在升级前先把原始存档另存为「升级前备份」
   // （只建一次，不计入手动存档上限），备份失败时仍可载入，但不自动保存升级后的进度（见 main.js），原存档不受影响
-  Save.load = function (slotId) {
+  Save.load = function (slotId, resume) {
     return readSlotText(slotId).then(function (r) {
       const { env, payload: p } = Save.parseEnvelope(r.text, r.meta);
+      const updatedAt = readIndex().games[r.meta.gameId]?.updatedAt;
+      Object.defineProperty(p, '__slot', { value: { key: r.meta.key, slotId, updatedAt } });
       applySlotName(p, r.meta);
       const tv = (p.traffic && p.traffic.v) || 1;
       const mp = CM.MAPS[p.meta.map || 'gz'];
@@ -428,6 +466,11 @@
       const displayUpgrade = (p.city.displayRevision || 1) < (mp.data.displayRevision || 1);
       const rulesUpgrade = (p.rulesRevision || 0) < (CFG.RULES_REVISION || 0);
       if (tv >= (CFG.TRAFFIC_MODEL || 1) && !rulesUpgrade && !p.__saveRepair && !p.twin?.state.__mapMigratedFrom && !p.__mapMigratedFrom && !terrainUpgrade && !scenicUpgrade && !displayUpgrade) {
+        const d = resume && readDraft();
+        if (d && matchesDraft(d, r.meta, updatedAt)) {
+          try { Object.defineProperty(p, '__resumeDraft', { value: JSON.parse(d.body) }); }
+          catch (e) { /* 损坏的暂存不影响已写入的存档 */ }
+        }
         if (!CM.TrafficCache) return p;
         const cache = CM.TrafficCache;
         return optionalTrafficCache(async function () {
@@ -478,6 +521,7 @@
     delete idx.slots[slotId];
     if (!Object.values(idx.slots).some(function (s) { return s.gameId === meta.gameId; })) delete idx.games[meta.gameId];
     writeIndex(idx);
+    Save.clearDraft(meta.gameId, meta.key);
     for (const pending of pendingWrites) if (pending.slotId === slotId || (!idx.games[meta.gameId] && pending.gameId === meta.gameId)) pending.cancelled = true;
     store.del(meta.key, meta.store);
   };
@@ -486,6 +530,7 @@
     for (const s of Object.values(idx.slots)) if (s.gameId === gameId) { delete idx.slots[s.slotId]; removed.push(s); }
     delete idx.games[gameId];
     writeIndex(idx);
+    Save.clearDraft(gameId);
     for (const pending of pendingWrites) if (pending.gameId === gameId) pending.cancelled = true;
     for(const s of removed)store.del(s.key,s.store);
   };

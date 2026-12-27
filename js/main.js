@@ -130,11 +130,17 @@
         h('button', { class: 'btn', onclick: back }, '返回'),
         h('button', { class: 'btn primary', onclick: retry }, '重试载入'))), back);
   }
-  function start(g, isNew) {
+  function start(g, isNew, source) {
     if (CM.Soundscape) CM.Soundscape.reset();
     if (CM.Follow) CM.Follow.stop(true);
     if (CM.Tutorial) CM.Tutorial.detach();
-    if (CM.game && CM.game !== g && CM.game.model) CM.game.model.retired = true;   // 旧进度的交通求解不再占用工作线程
+    if (CM.game && CM.game !== g) {
+      if (CM.game.model) CM.game.model.retired = true;   // 旧进度的交通求解不再占用工作线程
+      if (ui.save.key && !ui.isSaved()) CM.Save.clearDraft(CM.game.id, ui.save.key);
+    }
+    const pendingDraft = source?.__resumeDraft;
+    const recovered = pendingDraft === null || (pendingDraft !== undefined && g.restoreDraftSnapshot(pendingDraft));
+    if (pendingDraft === null) g.draft = null;
     CM.game = g;
     if (CM.Fleet) CM.Fleet.ensure(g, isNew);   // 车队（v2.5）：新局的既有线路与旧存档按当前运营所需建立车队，并接入模拟
     R.closeSceneError();
@@ -159,8 +165,12 @@
     ui.updateViewButton();
     R.computeTransform();
     g.setSpeed(0);
+    if (!isNew) {
+      ui.markSaved(g, Date.now(), null, source?.__slot);
+      if (recovered) ui.draftChanged();
+    }
     if (g.tutorial && CM.Tutorial) {
-      if (isNew) ui.doAutosave(); else ui.markSaved(g, Date.now());
+      if (isNew) ui.doAutosave();
       CM.Tutorial.attach(ui, g);
     } else if (isNew) {
       ui.doAutosave();
@@ -168,9 +178,10 @@
       const tip = function () { ui.toast('游戏已暂停：先规划线路，再按' + (CM.Keys.hint('pause') ? ' ' + CM.Keys.hint('pause') + ' 或' : '') + ' ▶ 开始。', 'info', { label: '怎么玩？', fn: function () { ui.openPage('guide', 'start', { root: true }); } }); ui.openPage('tasks', null, { root: true }); };
       if (CM.DATA.briefing && ui.showBriefing) ui.showBriefing(tip); else tip();
     } else {
-      ui.markSaved(g, Date.now());
-      ui.toast('存档已载入（' + g.clock.y + '年' + g.clock.m + '月），' + (CM.Keys.hint('pause') ? '按 ' + CM.Keys.hint('pause') + ' 继续' : '点 ▶ 继续'), 'good');
+      if (g.draft) ui.toast(CM.Settings.get('language') === 'en' ? 'Construction draft restored. You can keep editing.' : '已恢复建设草案，可以继续编辑。', 'good');
+      else ui.toast('存档已载入（' + g.clock.y + '年' + g.clock.m + '月），' + (CM.Keys.hint('pause') ? '按 ' + CM.Keys.hint('pause') + ' 继续' : '点 ▶ 继续'), 'good');
     }
+    if (!recovered && (g.draftRestoreFailed || pendingDraft !== undefined)) ui.toast('草案数据异常，已保留正式线网及可用的存档内容。', 'warn');
     // 旧存档升级（升级前的原存档已由 Save.load 另存为备份）：提示并保存升级后的进度
     if (!isNew && g.upgradeNote) {
       // 读入的旧快照与内存中的升级结果不同；备份失败时尤其不能把尚未落盘的升级标为「已保存」。
@@ -205,7 +216,7 @@
       if (!CM.game) CM.MenuBg.run(true);
     }
   }
-  function runLoad(mapId, message, makeGen, isNew, what) {
+  function runLoad(mapId, message, makeGen, isNew, what, source) {
     if (loading) return;   // 包括尚未开始的延时任务，防止快速重复点击启动两次载入
     mapId = CM.MAPS[mapId] ? mapId : 'gz';
     const prev = CM.game;
@@ -241,7 +252,7 @@
             ui.finishLoading(function () {
               if (loading !== job) { if (r.value.model) r.value.model.retired = true; return; }
               const release = job.releaseGeo; job.releaseGeo = null; end();
-              try { start(r.value, isNew); } finally { release?.(); }
+              try { start(r.value, isNew, source); } finally { release?.(); }
             });
             return;
           }
@@ -270,7 +281,7 @@
           if (prev.model) prev.model.retired = job.prevRetired;
           if (CM.applyMoneyEra) CM.applyMoneyEra(prev.clock.y, prev.clock.m);
         }
-        if (e?.code === 'GEO_LOAD') geoLoadError(e, mapId, function () { runLoad(mapId, message, makeGen, isNew, what); }, isNew);
+        if (e?.code === 'GEO_LOAD') geoLoadError(e, mapId, function () { runLoad(mapId, message, makeGen, isNew, what, source); }, isNew);
         else if (what === '载入存档') ui.showLoadError(e, ui._loadingSlotId); else fail(e, what);
       }
     };
@@ -295,7 +306,7 @@
   };
   CM.loadGame = function (data) {
     if (CM.Soundscape) CM.Soundscape.reset();
-    runLoad((data.meta && data.meta.map) || 'gz', '正在载入存档并恢复城市与交通状态…', function () { return CM.Game.restoreGen(data); }, false, '载入存档');
+    runLoad((data.meta && data.meta.map) || 'gz', '正在载入存档并恢复城市与交通状态…', function () { return CM.Game.restoreGen(data); }, false, '载入存档', data);
   };
   let workerReleaseTimer;
   function releaseIdleWorkers() {
@@ -304,6 +315,7 @@
     if (settled.includes(false)) workerReleaseTimer = setTimeout(releaseIdleWorkers, 500);
   }
   CM.endGame = function () {
+    clearTimeout(ui._autoT); clearTimeout(ui._draftT);
     ui._slotLoadRequest = null;
     cancelLoad();
     if (CM.CarPool) CM.CarPool.onReq = null;
@@ -423,7 +435,15 @@
       if ((ev === 'click' && timeButton) || keyboardPause) ui.setSpeed(0);
     }, true);
   }
-  window.addEventListener('beforeunload', function () { if (!loading && CM.game && !ui.isSaved()) ui.doAutosave(); });
+  // Safari 可能在切入后台后直接挂起页面。先暂存已完成的草案，再尝试写完整存档。
+  function saveOnExit(event) {
+    if (loading || ui._slotLoadRequest || !CM.game || ui.isSaved()) return;
+    ui.checkpointDraft();
+    if (event.type === 'beforeunload' || CM.Settings.get('autosave')) ui.doAutosave();
+  }
+  document.addEventListener('visibilitychange', function (event) { if (document.hidden) saveOnExit(event); });
+  window.addEventListener('pagehide', saveOnExit);
+  window.addEventListener('beforeunload', saveOnExit);
   window.addEventListener('resize', function () { R.resize(); });
 
   R.resize();

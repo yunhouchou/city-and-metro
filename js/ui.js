@@ -634,6 +634,11 @@
 
   // ======================== 游戏接入 ========================
   UI.prototype.attachGame = function (g) {
+    clearTimeout(this._autoT);
+    clearTimeout(this._draftT);
+    this.saving = null;
+    this._draftSeq = 0;
+    this.lastDraftChange = g.draft ? performance.now() : 0;
     this._todoCnt = null;
     this._opsYm = null; this._opsDaily = null;
     const self = this;
@@ -658,7 +663,13 @@
       else if (top && (top.kind === 'line' || top.kind === 'fleet')) self.rerenderPage();
       if (self.opsApp) self.opsApp.refresh();
     });
-    g.on('draft', function () { self.lastDraftChange = performance.now(); self.tools.syncDraft(); self.syncSelection(); self.renderDraftbar(); self.renderToolOpts(); self.refreshObjectPage(); if (self.opsApp) self.opsApp.refresh(); });
+    g.on('draft', function () {
+      if (self.g() !== g) return;
+      self.lastDraftChange = performance.now();
+      self.draftChanged();
+      self.tools.syncDraft(); self.syncSelection(); self.renderDraftbar(); self.renderToolOpts(); self.refreshObjectPage();
+      if (self.opsApp) self.opsApp.refresh();
+    });
     g.on('draftLive', function () { self.lastDraftChange = performance.now(); });
     g.on('prediction', function () { self.refreshPrediction(); self.renderDraftbar(); });
     g.on('network', function () { self.markUnsaved(); self.rerenderPage(); });
@@ -676,7 +687,7 @@
     g.on('month', function () { self.markUnsaved(); if (!g.jumping) { self.rerenderPage(); self.scheduleAutosave(); if (g.speed > 0) snd('month'); } });   // 跳月期间页面被推进卡片盖住，结束时统一刷新（v2.6）
     g.on('month', function () { if (CM.OpsAlerts) { try { CM.OpsAlerts.record(g); } catch (e) { console.error(e); } } });
     g.on('network', function () { self.updateOpsDock(); });
-    g.on('autosave', function () { self.scheduleAutosave(); });
+    g.on('autosave', function (reason) { self.scheduleAutosave(reason === 'build' ? 0 : 700); });
     g.on('failed', function (f) { snd('fail'); if (!g.jumping) self.showFailure(f); });
     g.on('settlementError', function () {
       clearTimeout(self._autoT);
@@ -3180,7 +3191,7 @@
       game: function () {
         return [group('进度'),
           row('info', '信息详略', seg('detail', [['simple', '简洁'], ['pro', '专业']]), '简洁：只显示关键数字，详细说明可展开。专业：显示完整信息。'),
-          row('save', '自动保存', toggle('autosave'), '暂停、每月结算与每次建设后自动保存'),
+          row('save', '自动保存', toggle('autosave'), CM.Settings.get('language') === 'en' ? 'Save after planning, construction, pausing and monthly settlement' : '编辑草案、建设、暂停及每月结算后自动保存'),
           group('时间'),
           row('clock', '停运时段快速掠过', toggle('nightFast'), '地铁停运的 00:00–06:00 按所选速度的 ' + CFG.time.nightFast + ' 倍推进，一天更快过去；结算与客流不受影响'),
           row('hourglass', '高峰慢放', toggle('peakSlow'),'工作日早高峰（7–9 时）与晚高峰（17–19 时）自动按 1× 运行，高峰结束后恢复所选速度；也可在顶栏的更多倍速中' + (CM.Keys.hint('time.peakSlow') ? '（' + CM.Keys.hint('time.peakSlow') + '）' : '') + '切换'),
@@ -3476,22 +3487,27 @@
         h('button', { class: 'btn' + (slotId ? '' : ' primary'), onclick: function () { if (self.g()) self.closeScreen(); else self.showStart(); } }, '返回'),
         slotId ? h('button', { class: 'btn primary', onclick: function () { self.loadSlot(slotId); } }, '重试载入') : null)));
   };
-  UI.prototype.loadSlot = function (slotId) {
+  UI.prototype.loadSlot = function (slotId, resume) {
     const self = this, g = this.g();
     const load = function () {
       if (CM.isLoading() || self.g() !== g) return;
       if (g?.pending || g?.jumping) { self.toast('正在结算，请稍候', 'info'); return; }
       // 读 IndexedDB 和备份期间先暂停旧进度，避免切图前刚好进入尚未提交的月结。
       if (g?.speed > 0) g.setSpeed(0);
+      clearTimeout(self._autoT);
+      clearTimeout(self._draftT);
       const request = self._slotLoadRequest = {};
       self.showLoading('正在读取存档…', 'load', CM.Save.slotInfo(slotId)?.map);
-      CM.Save.load(slotId).then(function (data) { if (self._slotLoadRequest === request) { self._loadingSlotId = slotId; CM.loadGame(data); } }, function (e) {
+      CM.Save.load(slotId, resume).then(function (data) {
+        if (self._slotLoadRequest !== request) return;
+        self._slotLoadRequest = null; self._loadingSlotId = slotId; CM.loadGame(data);
+      }, function (e) {
         if (self._slotLoadRequest !== request) return; self._slotLoadRequest = null;
         self.showLoadError(e, slotId);
       });
     };
-    if (g && (!this.isSaved() || g.draft?.liveSnap || g.draft && g.draftEval().changed)) {
-      this.confirm('载入存档？', '载入后会舍弃未保存的进度和未确认的建设草案。', '放弃改动并载入', load, true, 'folder');
+    if (g && (!this.isSaved() || g.draft?.liveSnap)) {
+      this.confirm('载入存档？', CM.Settings.get('language') === 'en' ? 'Unsaved progress and draft edits will be lost.' : '载入后会舍弃尚未保存的进度和草案修改。', '放弃改动并载入', load, true, 'folder');
     } else load();
   };
   // 返回主菜单：先确认最新状态已成功保存；保存失败时保留当前游戏
@@ -3509,6 +3525,7 @@
     if (!g) { go(); return; }
     const leave = function () {
       if (g.speed > 0) self.setSpeed(0);   // 先暂停，保证保存的就是离开时的状态
+      if (g.draft?.liveSnap) self.tools.cancelDrag();
       if (self.isSaved()) { go(); return; }
       // 保存很快时不弹出保存卡片（以前会一闪而过）；超过 0.35 秒才显示
       self.showBusy && self.showBusy(true);
@@ -3522,17 +3539,12 @@
           self.callout('bad', 'error', (r && r.error) || '当前进度未能保存。'),
           h('div', { class: 'note' }, '当前游戏仍保留在内存中。可以重试，或先「导出当前进度」作为备份。'),
           h('div', { class: 'modal-actions' },
-            h('button', { class: 'btn danger', onclick: function () { go(); } }, '不保存，直接返回'),
+            h('button', { class: 'btn danger', onclick: function () { CM.Save.clearDraft(g.id, self.save.key); go(); } }, '不保存，直接返回'),
             h('button', { class: 'btn', onclick: function () { self.closeScreen(); } }, '留在游戏'),
             h('button', { class: 'btn primary', onclick: function () { self.closeScreen(); leave(); } }, '重试保存'))));
       });
     };
-    const ev = g.draft ? g.draftEval() : null;
-    if (ev?.changed) {
-      const { add, mod, del } = ev.changes;
-      const count = add.length + mod.length + del.length;
-      this.confirm('返回主菜单？', '未确认的建设草案不会保存（' + count + ' 项修改）。当前进度会先保存，再返回主菜单。', '放弃草案并返回', leave, true, 'home');
-    } else leave();
+    leave();
   };
 
   // ======================== 保存 ========================
@@ -3542,15 +3554,43 @@
     const g = this.g(), s = this.save;
     if (!g || s.state !== 'saved' || !s.clock) return false;
     const c = g.clock;
-    return s.rev === g.rev && s.clock.y === c.y && s.clock.m === c.m && s.clock.d === c.d && Math.abs(s.clock.minute - c.minute) < 1;
+    return s.draftSeq === this._draftSeq && s.rev === g.rev && s.clock.y === c.y && s.clock.m === c.m && s.clock.d === c.d && Math.abs(s.clock.minute - c.minute) < 1;
   };
-  UI.prototype.saveSnap = function (g) { return { rev: g.rev, clock: Object.assign({}, g.clock) }; };
-  UI.prototype.markSaved = function (g, at, snap) { this.save = Object.assign({ state: 'saved', at: at, msg: '' }, snap || this.saveSnap(g)); };
-  UI.prototype.scheduleAutosave = function () {
-    const self = this;
+  UI.prototype.saveSnap = function (g) {
+    return { rev: g.rev, draftSeq: this._draftSeq, netHash: U.fnv(JSON.stringify(g.net)), clock: Object.assign({}, g.clock) };
+  };
+  UI.prototype.markSaved = function (g, at, snap, slot) {
+    this.save = Object.assign({ state: 'saved', at: at, msg: '', key: slot?.key, slotId: slot?.slotId,
+      updatedAt: slot?.updatedAt ?? slot?.savedAt }, snap || this.saveSnap(g));
+    // 写入期间可能又画了新站，不能让旧快照把它标为已保存。
+    if (this.save.draftSeq !== this._draftSeq) {
+      this.markUnsaved();
+      this.checkpointDraft();
+      this.scheduleAutosave(0);
+    }
+  };
+  UI.prototype.checkpointDraft = function () {
+    const g = this.g();
+    if (!g || this._slotLoadRequest || CM.isLoading()) return;
+    if (this.save.draftSeq !== this._draftSeq || (g.draft && this.save.rev !== g.rev)) CM.Save.checkpointDraft(g, this.save);
+  };
+  UI.prototype.draftChanged = function () {
+    const g = this.g();
+    this._draftSeq++;
+    this.markUnsaved();
+    clearTimeout(this._draftT);
+    this._draftT = setTimeout(() => { if (this.g() === g) this.checkpointDraft(); }, 150);
+    this.scheduleAutosave();
+  };
+  UI.prototype.scheduleAutosave = function (delay = 700) {
+    const self = this, g = this.g();
     if (!CM.Settings.get('autosave')) return;
     clearTimeout(this._autoT);
-    this._autoT = setTimeout(function () { const g = self.g(); if (g && !g.jumping && !g.pending) self.doAutosave(); else if (g) self.scheduleAutosave(); }, 700);
+    this._autoT = setTimeout(function () {
+      if (!g || self.g() !== g || self._slotLoadRequest || !CM.Settings.get('autosave') || self.isSaved()) return;
+      if (g.jumping || g.pending || g.draft?.liveSnap || self.saving) self.scheduleAutosave();
+      else self.doAutosave();
+    }, delay);
   };
   // 自动保存；返回 Promise<{ok, error}>。force：返回菜单等场合，等待进行中的保存结束后再保存最新状态
   UI.prototype.doAutosave = function (force) {
@@ -3567,9 +3607,9 @@
     const ver = this.saveSeq = (this.saveSeq || 0) + 1;
     const snap = this.saveSnap(g);
     this.saving = CM.Save.save(g, 'auto').then(function (r) {
-      self.saving = null;
+      if (self.saveSeq === ver) self.saving = null;
       if (self.g() !== g) return r;
-      if (r.ok) { if (self.saveSeq === ver) self.markSaved(g, r.savedAt, snap); }
+      if (r.ok) { if (self.saveSeq === ver) self.markSaved(g, r.savedAt, snap, r); }
       else { self.save = Object.assign({}, self.save, { state: 'error', at: Date.now(), msg: r.error }); self.toast('自动保存失败：' + r.error, 'bad'); }
       return r;
     });
@@ -3582,7 +3622,7 @@
     const self = this, snap = this.saveSnap(g);
     const pending = CM.Save.save(g, 'manual', { slotId: slotId, label: label || ('手动存档 ' + g.clock.y + '年' + g.clock.m + '月') }).then(function (r) {
       if (self.g() !== g) return r;
-      if (r.ok) { self.markSaved(g, r.savedAt, snap); self.toast('已保存到本地（' + (r.size / 1024).toFixed(0) + ' KB）', 'good'); }
+      if (r.ok) { self.markSaved(g, r.savedAt, snap, r); self.toast('已保存到本地（' + (r.size / 1024).toFixed(0) + ' KB）', 'good'); }
       else { self.save = Object.assign({}, self.save, { state: 'error', at: Date.now(), msg: r.error }); self.toast('保存失败：' + r.error, 'bad'); }
       self.rerenderPage();
       if (self.screenRefresh) self.screenRefresh();
