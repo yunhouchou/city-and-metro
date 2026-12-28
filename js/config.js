@@ -1,6 +1,8 @@
 'use strict';
 // 全局参数。PRD 中标注"待确认"的数值在此给出可调整的默认值（DEFAULT），评审确认后只需修改本文件。
 (function (CM) {
+  // 档位编号也用于自定义快捷键。保留原有 1–4 档，菜单按实际倍速排列。
+  const speeds = [1, 3, 8, 24, 12, 16];
   CM.CFG = {
     GAME_VERSION: '3.7.0',
     TRAFFIC_MODEL: 10,    // 职住分布、分时出行、多方式接驳及新站客流培育。
@@ -18,7 +20,8 @@
 
     time: {
       secPerHour: 2.5,          // 1× 速度下，现实秒/游戏小时（一天 60 秒）
-      speeds: [1, 3, 8, 24],    // 加速档位；24× 极速档约 13 分钟一个游戏年（含月结）
+      speeds,
+      speedOrder: speeds.map((_, i) => i + 1).sort((a, b) => speeds[a - 1] - speeds[b - 1]),
       visualPerSec: 24,         // 1× 下动态对象的"视觉时间"（游戏秒/现实秒），列车车辆按此运动
       visualMaxSpeed: 24,       // 车辆、行人和渡轮跟随游戏倍速。
       nightFast: 4,             // 地铁停运的 00:00–06:00 时钟按所选速度的 4 倍掠过（设置「游戏」可关闭）

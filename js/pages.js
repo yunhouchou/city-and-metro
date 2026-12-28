@@ -1703,6 +1703,11 @@
     el.appendChild(this.sec('dt-time', '时间与时段', '', function () {
       return h('div', { class: 'note' }, '1× 速度下一天约 ' + Math.round(CFG.time.secPerHour * 24) + ' 秒；早高峰 7–9 时、晚高峰 17–19 时，地铁 06:00–24:00 运营；工作日与周末分别模拟。暂停时也可以建设。');
     }));
+    const report = this.lastReport;
+    if (report) el.appendChild(h('button', { class: 'ms-link jump-report', onclick: function () { self.showReport(report); } },
+      h('span', { class: 'ms-medal sm' }, CM.icon('report', 18)),
+      h('div', { class: 'grow' }, h('b', null, '最近一次推进报告'), h('small', null, report.from.slice(0, 2).join('/') + ' → ' + report.to.slice(0, 2).join('/'))),
+      CM.icon('chev', 16)));
     // 历史发展阶段（v2.2）：独立的「发展阶段」页面（顶栏阶段标签同样可打开）
     const ev = CM.Eras && CM.Eras.view(g);
     if (ev) el.appendChild(h('button', { class: 'ms-link', onclick: function () { self.openPage('era', null, { root: true }); } },
@@ -2834,7 +2839,7 @@
       '改名、改色：右键车站或线路，或点详情标题。'],
       actions: [] },
     { id: 'time', icon: 'clock', title: '时间太慢，或想看高峰', steps: [
-      '最快 24×；也可以点 +1 月、+3 月、+1 年。',
+      '可选 1×、3×、8×、12×、16×、24×。点 +1 月、+3 月或 +1 年后，游戏会恢复原来的速度或暂停状态。',
       '打开沙漏「高峰慢放」（{time.peakSlow}），高峰自动放慢到 1×。'],
       actions: [] },
   ];
@@ -2878,7 +2883,7 @@
       ['右键 / ' + kk('build.finish') + '（绘线）', '结束本次绘线（下次从线路端点开始会自动延长该线路）'], ['1–9（线路选择框）', '起点同时是多条线路的端点时，选择要延长的线路'],
       [kk('build.back'), '撤销转弯点或草案上一步'], [kk('build.undo', 'build.redo'), '撤销 / 重做草案'], [kk('build.confirm'), '确认建设草案'],
       ['Ctrl / Shift + 点击（选择、修改）', '多选车站或轨道，批量修改'], ['拖动线路端点的「+」', '直接延长所选线路'],
-      [kk('pause'), '暂停 / 继续（进入游戏时默认暂停）'], [kk('speed1', 'speed2', 'speed3', 'speed4'), '1× / 3× / 8× / 24× 速度'], [kk('time.peakSlow'), '高峰慢放'], [kk('jumpMonth', 'jumpQuarter', 'jumpYear'), '推进 1 个月 / 3 个月 / 1 年'],
+      [kk('pause'), '暂停 / 继续（进入游戏时默认暂停）'], [kk(...CFG.time.speedOrder.map(n => 'speed' + n)), CFG.time.speedOrder.map(n => CFG.time.speeds[n - 1] + '×').join(' / ') + ' 速度'], [kk('time.peakSlow'), '高峰慢放'], [kk('jumpMonth', 'jumpQuarter', 'jumpYear'), '推进 1 个月 / 3 个月 / 1 年'],
       ['右键拖动 / Alt + 左键拖动', '旋转与俯仰'], [kk('cam.rotL', 'cam.rotR'), '向左 / 向右旋转'], [K.hints('cam.tiltDown'), '抬高视角'], [K.hints('cam.tiltUp'), '压低视角'],
       [kk('cam.reset'), '视角复位（回到全图并转回正北）'],
       [kk('view.toggle'), '切换 2D / 3D 视角'],

@@ -5,7 +5,8 @@ const candidates=[process.env.CM_BROWSER,'C:/Program Files (x86)/Microsoft/Edge/
 const root=path.resolve(fileURLToPath(new URL(process.env.CM_TEST_DIST?'../dist/':'..',import.meta.url))),tempRoot=os.tmpdir(),task=await fs.mkdtemp(path.join(tempRoot,'city-metro-mobile-')),profile=path.join(task,'profile');await fs.mkdir(profile);const output=process.env.CM_MOBILE_OUTPUT&&path.resolve(process.env.CM_MOBILE_OUTPUT);if(output)await fs.mkdir(output,{recursive:true});
 const buildBatchOnly=!!process.env.CM_BUILD_BATCH_ONLY, draftOnly=!!process.env.CM_DRAFT_ONLY;
 const passageOnly=!!process.env.CM_PASSAGE_ONLY;
-const silentCheck=buildBatchOnly||draftOnly||passageOnly;
+const timeOnly=!!process.env.CM_TIME_ONLY;
+const silentCheck=buildBatchOnly||draftOnly||passageOnly||timeOnly;
 const geoFixture=!silentCheck&&process.env.CM_GEO_RECOVERY_ONLY?{faults:new Map([['bj',[503]]]),requests:[]}:null;
 async function simulateGeoFailure(url, response) {
   if (silentCheck && /\.(?:wav|mp3|ogg|m4a|aac|flac|opus|webm|aiff?|weba)$/i.test(decodeURIComponent(url.pathname))) {
@@ -57,7 +58,10 @@ if(silentCheck){
   await send('Page.navigate',{url:gameURL});
 }
 await until('!!window.CM?.ui&&!!document.querySelector(".start-menu")',30000).catch(e=>{throw Error([e.message,...errors.slice(0,2)].join('\n'))});
-if(passageOnly){
+if(timeOnly){
+ const {checkTime}=await import('./time-browser-cases.mjs');
+ await checkTime({evaluate,send,until,delay,screenshot});
+}else if(passageOnly){
  const {checkPassage}=await import('./passage-browser-cases.mjs');
  await checkPassage({evaluate,send,until,delay,screenshot});
 }else if(draftOnly){

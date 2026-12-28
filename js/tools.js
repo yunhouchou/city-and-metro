@@ -1449,10 +1449,8 @@
     if (document.body.classList.contains('cinema') && /^(?:tool\.|build\.|ui\.(?:search|tasks|help|stats)$)/.test(act)) ui.toggleImmersive(false);
     switch (act) {
       case 'pause': ui.togglePause(); break;
-      case 'speed1': ui.setSpeed(1); break;
-      case 'speed2': ui.setSpeed(2); break;
-      case 'speed3': ui.setSpeed(3); break;
-      case 'speed4': ui.setSpeed(4); break;
+      case 'speed1': case 'speed2': case 'speed3': case 'speed4': case 'speed5': case 'speed6':
+        ui.setSpeed(Number(act.slice(5))); break;
       case 'time.peakSlow': ui.togglePeakSlow(); break;
       case 'jumpMonth': ui.jump(1); break;
       case 'jumpQuarter': ui.jump(3); break;

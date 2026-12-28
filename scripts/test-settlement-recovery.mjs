@@ -18,6 +18,19 @@ for (const [, file] of (await readFile(new URL('index.html', root), 'utf8')).mat
 const C = sandbox.CM;
 C.useMap('tutorial');
 const makeGame = () => C.Game.create({ mode: 'challenge', tutorial: true, seed: 20000101 });
+const { speeds, speedOrder, secPerHour } = C.CFG.time;
+const speedSlot = rate => speeds.indexOf(rate) + 1;
+assert.deepEqual(Array.from(speedOrder, n => speeds[n - 1]), [1, 3, 8, 12, 16, 24]);
+assert.deepEqual(Array.from(speeds).slice(0, 4), [1, 3, 8, 24], 'Preserve existing speed bindings');
+function checkResumed(game, rate) {
+  assert.ok(!game.jumping && !game.pending && !game.settlementError);
+  assert.equal(game.speed, speedSlot(rate));
+  assert.equal(game.visualRate(), rate);
+  const minute = game.clock.minute;
+  game.update(0.05);
+  assert.ok(Math.abs(game.clock.minute - minute - 0.05 * rate * 60 / secPerHour) < 1e-8,
+    'The first real-time tick after a jump must run at ' + rate + '×');
+}
 const clockEnd = 1440 - 0.001;
 const warming = makeGame(), trafficReady = warming.model.trafficReady.bind(warming.model);
 let ready = false, liveSteps = 0;
@@ -114,15 +127,30 @@ assert.equal(paused.clock.minute, pausedMinute);
 assert.doesNotThrow(() => paused.serialize());
 console.log('PASS pausing during a monthly settlement survives the automatic retry and preserves a complete save');
 
+const quarter = makeGame();
+quarter.setSpeed(speedSlot(16));
+const quarterFrom = quarter.ym();
+let completedSpeed;
+quarter.on('jumpDone', () => { completedSpeed = quarter.speed; });
+assert.ok(quarter.startJump(3));
+assert.equal(quarter.visualRate(), 0);
+for (let i = 0; quarter.jumping && i < 5000; i++) quarter.stepJump();
+assert.equal(quarter.ym(), quarterFrom + 3);
+assert.equal(completedSpeed, speedSlot(16), 'Report listeners must see the restored speed');
+checkResumed(quarter, 16);
+console.log('PASS quarter resumes at 16× before the report and advances normally');
+
 const loss = makeGame();
 loss.econ.spend('ops', loss.econ.funds + 1e9);
 let failed, report;
 loss.on('failed', result => { failed = result; });
 loss.on('jumpDone', result => { report = result; });
 const start = loss.ym();
+loss.setSpeed(speedSlot(12));
 assert.ok(loss.startJump(12));
 for (let i = 0; loss.jumping && i < 5000; i++) loss.stepJump();
 assert.ok(failed?.reasons.length && report?.failed === failed);
+assert.equal(loss.speed, 0, 'A failed challenge must stay paused');
 assert.equal(loss.ym(), start + 1);
 assert.equal(loss.econ.ledger.length, 1);
 assert.ok(!loss.settlementError);
@@ -188,9 +216,11 @@ C.Model.prototype.refreshCityGen = function* (...args) {
   return yield* refreshCity.apply(this, args);
 };
 try {
+  stranded.setSpeed(speedSlot(12));
   assert.ok(stranded.startJump(1));
   for (let i = 0; stranded.jumping && i < 5000; i++) stranded.stepJump();
   assert.match(stranded.settlementError?.message, /while rebuilding traffic/);
+  assert.equal(stranded.speed, 0, 'Stay paused until the settlement retry succeeds');
   assert.equal(stranded.model, openModel);
   assert.ok(!openModel.retired && stranded._settlementTrafficNeedsRebuild);
   assert.equal(stranded.ym(), from);
@@ -201,7 +231,8 @@ try {
   assert.equal(stranded.ym(), from + 1);
   assert.equal(stranded.econ.ledger.length, 1);
   assert.ok(stranded.econ.cur.grant > 0);
-  console.log('PASS failed traffic rebuild leaves a saveable date and retries the original jump once');
+  checkResumed(stranded, 12);
+  console.log('PASS failed traffic rebuild leaves a saveable date, retries once and restores 12×');
 } finally {
   C.Model.prototype.refreshCityGen = refreshCity;
 }
@@ -225,8 +256,13 @@ const second = C.Game.restore(JSON.parse(JSON.stringify(restored.serialize())));
 assert.equal(second.econ.funds, restored.econ.funds);
 assert.equal(second.econ.flow.filter(r => r.kind === 'grant' && r.y === second.clock.y && r.m === second.clock.m).length,
   restored.econ.flow.filter(r => r.kind === 'grant' && r.y === restored.clock.y && r.m === restored.clock.m).length);
+const still = second.clock.minute;
 assert.ok(second.startJump(1));
 for (let i = 0; second.jumping && i < 5000; i++) second.stepJump();
+assert.ok(!second.jumping);
+assert.equal(second.speed, 0, 'A jump started on pause must not start playback');
+second.update(0.05);
+assert.equal(second.clock.minute, still);
 assert.equal(second.settlementError, undefined);
 assert.equal(second.ym(), restored.ym() + 1);
 assert.equal(second.econ.ledger.length, 2);
@@ -245,8 +281,9 @@ annual.model.solveGen = function* (rounds, dayTypes) {
   solves.push(dayTypes?.[0] || 'full');
   yield* solveAnnual.call(this, rounds, dayTypes);
 };
+annual.setSpeed(speedSlot(24));
 assert.ok(annual.startJump(12));
-for (const _ of annual.jumping.gen) { /* Drain the standard settlement generator. */ }
+for (let i = 0; annual.jumping && i < 5000; i++) annual.stepJump();
 assert.deepEqual([annual.clock.y, annual.clock.m, annual.clock.d], [2001, 1, 1]);
 assert.equal(annual.econ.ledger.filter(m => m.closed && m.grant > 0).length, 12);
 assert.ok(annual.econ.ledger.every(m => Number.isFinite(m.fare) && Number.isFinite(m.ops)));
@@ -254,4 +291,5 @@ assert.ok(annual.model.trafficReady());
 assert.ok(solves.includes('wd') && solves.length < 12);
 assert.equal(solves.at(-1), 'full');
 assert.ok(C.Economy.isConsistent(annual.econ));
-console.log('PASS 12-month jump groups traffic refreshes, finishes all periods and posts every grant');
+checkResumed(annual, 24);
+console.log('PASS 12-month jump groups traffic refreshes, posts every grant and resumes at 24×');

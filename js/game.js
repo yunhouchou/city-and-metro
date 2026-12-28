@@ -268,7 +268,12 @@
   };
 
   // ---------------- 时钟 ----------------
-  Game.prototype.setSpeed = function (s) { this.speed = this.settlementError ? 0 : s; this.emit('speed', this.speed); };
+  Game.prototype.setSpeed = function (s) {
+    // 快进中如果另有原因要求暂停（如地图渲染失败），结束后也不自动开车。
+    if (this.jumping && s === 0) this.jumping.resumeSpeed = 0;
+    this.speed = this.settlementError ? 0 : s;
+    this.emit('speed', this.speed);
+  };
   // 重试保留快进的原目标与收支报告起点，避免从中途又多跳一整段。
   Game.prototype.failSettlement = function (error) {
     const jump = this.jumping;
@@ -790,9 +795,8 @@
     const td = Math.min(this.clock.d, U.daysInMonth(ty, tm));
     const snap = this.snapshotMetrics();
     const total = Math.max(1, months * 30);
-    this.jumping = { months: months, target: [ty, tm, td], from: [this.clock.y, this.clock.m, this.clock.d], snap: snap,
+    this.jumping = { months: months, target: [ty, tm, td], from: [this.clock.y, this.clock.m, this.clock.d], snap: snap, resumeSpeed: this.speed,
       ledgerStart: this.econ.isFree() ? null : Object.assign({}, this.econ.cur), progress: 0, total: total, gen: this.jumpGen(ty, tm, td, total) };
-    this.prevSpeed = this.speed;
     this.speed = 0;
     this.emit('jump', this.jumping);
     return true;
@@ -879,7 +883,7 @@
         }
         if (CM.CarPool && CM.CarPool.onReq === j.resume) CM.CarPool.onReq = null;
         this.jumping = null;
-        this.speed = 0;
+        this.setSpeed(this.econ.failed ? 0 : j.resumeSpeed);
         const to = [this.clock.y, this.clock.m, this.clock.d];
         let report;
         try {

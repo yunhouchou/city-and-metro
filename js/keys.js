@@ -7,10 +7,7 @@
   // [操作, 名称, 分组, 默认按键]
   const ACTIONS = [
     ['pause', '暂停 / 继续', 'time', ['Space']],
-    ['speed1', '正常速度（1×）', 'time', ['Digit1']],
-    ['speed2', '3 倍速', 'time', ['Digit2']],
-    ['speed3', '8 倍速', 'time', ['Digit3']],
-    ['speed4', '24 倍速', 'time', ['Digit4']],
+    ...CM.CFG.time.speedOrder.map(n => ['speed' + n, n === 1 ? '正常速度（1×）' : CM.CFG.time.speeds[n - 1] + ' 倍速', 'time', ['Digit' + n]]),
     ['time.peakSlow', '高峰慢放', 'time', ['KeyP']],
     ['jumpQuarter', '推进 3 个月', 'time', ['Comma']],
     ['jumpMonth', '推进 1 个月', 'time', ['Period']],

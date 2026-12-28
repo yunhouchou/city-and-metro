@@ -97,8 +97,9 @@
 #mapPopup .map-popup-grid button .ico { width:18px; height:18px; color:var(--accent); }
 :root.map-shell #mapPopup .map-popup-grid button:is(.on,:hover) { background:var(--accent-soft); color:var(--accent); }
 :root.map-shell #mapPopup[data-page=speed] { top:var(--map-ceiling); bottom:auto; }
-#mapPopup[data-page=speed] .map-popup-grid { padding-top:8px; }
-#mapPopup[data-page=speed] .map-popup-grid > button:nth-child(-n+4) { font-size:16px; }
+#mapPopup[data-page=speed] .map-popup-grid { padding-top:8px; grid-template-columns:repeat(12,minmax(0,1fr)); }
+#mapPopup[data-page=speed] .map-popup-grid > button { grid-column:span 3; }
+:root.map-shell #mapPopup[data-page=speed] .map-popup-grid > .map-rate { grid-column:span 4; font-size:16px; min-height:44px; }
 :root.map-shell #mapPopup .map-close { min-width:44px; min-height:40px; }
 :root.map-shell #mapAim {
   pointer-events:none; z-index:6; position:fixed; transform:translate(-50%,-50%);

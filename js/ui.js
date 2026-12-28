@@ -254,7 +254,10 @@
     window.addEventListener('pointerdown', function (e) { if (!self.mMore.classList.contains('off') && !self.mMore.contains(e.target) && !self.mFold.contains(e.target)) self.toggleMetricsMore(false); }, true);
     document.body.appendChild(this.mMore);
     this.timeOptions.speed.menu = h('div', { id: 'time-options-speed', class: 'dropdown time-options off', role: 'menu', 'aria-label': '更多倍速', 'aria-hidden': 'true' },
-      spd('s3', '8×', 3, '8 倍速', 'speed3'), spd('s4', '24×', 4, '极速：24 倍速', 'speed4'),
+      ...CFG.time.speedOrder.slice(2).map(n => {
+        const x = CFG.time.speeds[n - 1];
+        return spd('s' + n, x + '×', n, x === 24 ? '极速：24 倍速' : x + ' 倍速', 'speed' + n);
+      }),
       this.tbtns.peak = h('button', { class: 'sbtn peak', 'data-act': 'time.peakSlow', 'data-silent': '1', onclick: function () { self.togglePeakSlow(); } }, ic('hourglass'), h('span', null, '高峰慢放')));
     this.timeOptions.jump.menu = h('div', { id: 'time-options-jump', class: 'dropdown time-options off', role: 'menu', 'aria-label': '更多时间推进选项', 'aria-hidden': 'true' },
       jmp('quarter', '+3月', 3, '推进 3 个月（结束后显示变化）', 'jumpQuarter'), jmp('year', '+1年', 12, '推进 1 年（结束后显示变化）', 'jumpYear'));
@@ -690,6 +693,7 @@
   UI.prototype.attachGame = function (g) {
     clearTimeout(this._autoT);
     clearTimeout(this._draftT);
+    this.lastReport = null;
     this.saving = null;
     this._draftSeq = 0;
     this.lastDraftChange = g.draft ? performance.now() : 0;
@@ -1342,12 +1346,13 @@
     const pz = this.tbtns.pause;
     if (pz._paused !== (sp === 0)) { pz._paused = sp === 0; pz.innerHTML = ''; pz.appendChild(ic(sp === 0 ? 'play' : 'pause')); pz.setAttribute('data-tip', sp === 0 ? '继续' : '暂停'); }
     pz.classList.toggle('on', sp === 0);
-    this.tbtns.s1.classList.toggle('on', sp === 1);
-    this.tbtns.s2.classList.toggle('on', sp === 2);
-    this.tbtns.s3.classList.toggle('on', sp === 3);
-    this.tbtns.s4.classList.toggle('on', sp === 4);
     const pressed = (btn, on) => btn.setAttribute(this.timeOptions.speed.inline ? 'aria-pressed' : 'aria-checked', String(on));
-    for (const n of [3, 4]) pressed(this.tbtns['s' + n], sp === n);
+    for (const n of CFG.time.speedOrder) {
+      const b = this.tbtns['s' + n];
+      b.classList.toggle('on', sp === n);
+      if (n > 2) pressed(b, sp === n);
+      else b.setAttribute('aria-pressed', String(sp === n));
+    }
     const fold = this.timeOptions.speed, high = sp >= 3;
     fold.value.textContent = high ? CFG.time.speeds[sp - 1] + '×' : '';
     fold.value.classList.toggle('gone', !high); fold.button.classList.toggle('has-on', high);
@@ -3595,13 +3600,19 @@
     this.openScreen(h('div', { class: 'card' }, this.cardHead('calYear', 'b-teal', '时间推进中'), h('div', { class: 'note' }, g.clock.y + '年' + g.clock.m + '月 → ' + t[0] + '年' + t[1] + '月：逐日结算票款与运营费用，按月处理拨款、城市发展、区域开放与任务。'), h('div', { class: 'progress', style: { marginTop: '14px', height: '9px' } }, this.jumpBar)), null);
   };
   UI.prototype.updateJump = function (p) { if (this.jumpBar) this.jumpBar.style.width = Math.round(p * 100) + '%'; };
-  // 推进完成报告：推进一个月给出简短消息（可展开完整报告）；推进一年直接显示报告。
+  // 续跑时只显示可展开的通知，避免全屏报告挡住仍在运行的地图。
   // 报告：期间时间轴（大事标记）· 城市与交通指标卡（前 → 后与变化）· 城市经济 · 财政收支（经营挑战）· 任务 · 期间大事
   UI.prototype.showJumpResult = function (r) {
     const g = this.g(), self = this, a = r.after;
     const months = (r.to[0] - r.from[0]) * 12 + (r.to[1] - r.from[1]);
+    // 稍后从日期面板查看时，报告仍止于推进完成的时刻。
+    r.events = g.events.slice();
+    if (g.macro && CM.Macro) {
+      r.macroView = CM.Macro.view(g);
+      r.macroRecords = g.macro.rec.slice(r.before.macroRecs || 0);
+    }
     this.lastReport = r;
-    if (months <= 1 && !r.failed) {
+    if ((g.speed > 0 || months <= 1) && !r.failed) {
       this.closeScreen();
       const d = a.pop - r.before.pop;
       this.toast('已推进到 ' + r.to[0] + '年' + r.to[1] + '月：人口 ' + U.fmtPeople(a.pop) + '（' + (d >= 0 ? '+' : '−') + U.fmtPeople(Math.abs(d)) + '），地铁分担率 ' + U.fmtPct(a.share) + (g.econ.isFree() ? '' : '，资金 ' + U.fmtMoney(a.funds)), 'good', { label: '查看报告', fn: function () { self.showReport(r); } });
@@ -3616,7 +3627,7 @@
   UI.prototype.showReport = function (r) {
     const g = this.g(), self = this, b = r.before, a = r.after, free = g.econ.isFree(), pro = CM.Settings && CM.Settings.get('detail') === 'pro';
     const fromYm = U.ymIndex(r.from[0], r.from[1]), toYm = U.ymIndex(r.to[0], r.to[1]), months = Math.max(0, toYm - fromYm);
-    const evs = g.events.filter(function (e, i) { const ym = U.ymIndex(e.y, e.m); return (ym > fromYm && ym <= toYm) || (ym === fromYm && i >= b.events); });
+    const evs = (r.events || g.events).filter(function (e, i) { const ym = U.ymIndex(e.y, e.m); return (ym > fromYm && ym <= toYm) || (ym === fromYm && i >= b.events); });
     const cat = function (e) {
       if (e.kind === 'econ') return ['econ', '经济', '#7c5cd6'];
       if (e.tag === '任务') return ['task', '城市发展', '#c27c0e'];
@@ -3728,8 +3739,8 @@
       })), [nOk ? nOk + ' 项完成' : null, nBad ? nBad + ' 项未完成' : null, nNew ? nNew + ' 项新发布' : null].filter(Boolean).map(function (x, i) { return h('span', null, (i ? ' · ' : ''), h('span', null, x)); })));
     }
     // ---- 城市经济 ----
-    if (g.macro && CM.Macro && (pro || g.macro.rec.length > (b.macroRecs || 0))) {
-      const mv = CM.Macro.view(g), recs = g.macro.rec.slice(b.macroRecs || 0);
+    if (g.macro && CM.Macro && (pro || a.macroRecs > (b.macroRecs || 0))) {
+      const mv = r.macroView || CM.Macro.view(g), recs = r.macroRecords || g.macro.rec.slice(b.macroRecs || 0);
       const box = h('div', { class: 'jr-econ' });
       if (recs.length) for (const rc of recs) box.appendChild(h('div', { class: 'je-row' }, h('b', null, rc.y + ' 年'), h('span', null, 'GDP ' + UI.fmtBig(rc.nom)), h('span', { class: rc.growth == null ? 'muted' : (rc.growth >= 0 ? 'good' : 'bad') }, '实际增长 ' + UI.pctS(rc.growth)), h('span', { class: 'muted' }, '价格 ' + UI.pctS(rc.infl))));
       else box.appendChild(h('div', { class: 'small muted' }, '期间没有年度结算（每年 1 月结算上一年）。本年预测：GDP 约 ' + UI.fmtBig(mv.fc.nom) + (mv.fc.growth != null ? '，实际增长约 ' + UI.pctS(mv.fc.growth) : '') + '。'));

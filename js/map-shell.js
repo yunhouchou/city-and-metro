@@ -137,9 +137,11 @@
     const item = (ico, title, act) => row.appendChild(button('map-item', ico, title, act));
     const close = button('map-close', 'close', tr('关闭', 'Close'), () => closePopup(ui, true));
     box.replaceChildren(h('div', { class: 'map-head' }, h('b', null, title), close), row);
-    for (const [i, multiplier] of CM.CFG.time.speeds.entries()) {
-      const b = item(null, multiplier + '×', () => ui.setSpeed(i + 1));
-      b.classList.toggle('on', ui.g().speed === i + 1);
+    for (const n of CM.CFG.time.speedOrder) {
+      const b = item(null, CM.CFG.time.speeds[n - 1] + '×', () => ui.setSpeed(n));
+      b.classList.add('map-rate');
+      b.classList.toggle('on', ui.g().speed === n);
+      b.setAttribute('aria-pressed', String(ui.g().speed === n));
     }
     item('hourglass', tr('高峰慢放', 'Peak slow'), () => t.peak.click()).classList.toggle('on', !!CM.Settings.get('peakSlow'));
     for (const [n, text] of [[1, tr('推进 1 月', '+1 mo')], [3, tr('推进 3 月', '+3 mo')], [12, tr('推进 1 年', '+1 yr')]]) {
