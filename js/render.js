@@ -246,11 +246,13 @@
       if (old) { R.cachePx -= old.px; freeTile(old); }
       const px = m.bitmap.width * m.bitmap.height;
       R.ground.set(m.key, { cv: m.bitmap, lvl: m.lvl, key: m.key, used: R.frame, px: px, stale: p.stale });
+      // 屏内块由 pendingVisible 等待，屏外预取完成不唤醒静止地图。
       R.cachePx += px;
     } else if (m.type === 'overview') {
       if (m.ep !== this.ep) { m.bitmap.close(); return; }
       this.ovBusy = false;
       const old = R.overview; R.overview = m.bitmap; R.overviewAt = performance.now(); this.ovAt = R.overviewAt;
+      R.overviewChanged = true;
       if (old && old.close) old.close();
       if (R.game && R.game.city.version === m.version && this.ovAirKey === (R._facm && R._facm.airKey)) R.overviewStale = false;
     }
@@ -486,6 +488,7 @@
 
   Renderer.prototype.setGame = function (g) {
     CM.Analysis?.release?.(this); CM.frameBudget?.reset();
+    this.flatMap = null;
     this.overview?.close?.();
     if (this.tiles && (!g || this.tiles.geo !== CM.GEO)) this.tiles.stop();
     this.game = g;
@@ -602,13 +605,15 @@
   // 只改变画布像素，镜头、拾取和界面继续使用 CSS 坐标。竖屏按长短边适配。
   const renderSizes = { '1080p': 1080, '1440p': 1440, '4k': 2160 };
   const coarsePointer = window.matchMedia && window.matchMedia('(pointer: coarse)');
-  Renderer.prototype.renderRatio = function (w, h, tier) {
+  Renderer.prototype.renderRatio = function (w, h, tier, overlay = false) {
+    const profile = CM.Settings?.renderProfile?.();
     const mode = CM.Settings && CM.Settings.get('resolution');
     const target = renderSizes[mode], longer = Math.max(w, h), shorter = Math.min(w, h);
     const mobile = coarsePointer && coarsePointer.matches;
     const native = window.devicePixelRatio || 1;
     let ratio = native;
-    if (target) ratio = Math.min(target / shorter, target * 16 / 9 / longer);
+    if (profile) ratio = native * (overlay ? 1 : profile.scale);
+    else if (target) ratio = Math.min(target / shorter, target * 16 / 9 / longer);
     else if (mode !== 'native') {
       const cap = Math.max(1, Math.sqrt(5.5e6 / (w * h)));
 
@@ -620,7 +625,8 @@
   Renderer.prototype.resize = function () {
     const w = Math.max(1, window.innerWidth), h = Math.max(1, window.innerHeight);
     // 地图细节降档时保持文字与工具清晰。
-    const dpr = this.renderRatio(w, h, 0);
+    this.mapDpr = this.renderRatio(w, h, 0);
+    const dpr = this.renderRatio(w, h, 0, true);
     if (w === this.w && h === this.h && dpr === this.dpr) return;
     this.dropThemeStash();
     this.dpr = dpr; this.w = w; this.h = h;
@@ -4282,11 +4288,13 @@
   };
 
   // ---------------- 每帧绘制 ----------------
-  Renderer.prototype.render = function (dt, ui) {
+  Renderer.prototype.render = function (dt, ui, frameDt = dt) {
     if (this.contextLost || this.scenePaused) return;
+    this.overviewChanged = false;
     const frameStart = performance.now();
     this.frame++; this.time += dt; this.dt = dt;
-    this.adaptDetail(dt);
+    // 帧率上限主动跳过的时间计入镜头动画，不计作性能不足。
+    this.adaptDetail(frameDt);
     this.resize();
     const ctx = this.ctx, dpr = this.dpr, g = this.game;
     if (!g) { ctx.setTransform(1, 0, 0, 1, 0, 0); ctx.fillStyle = U.rgb(TH.bg); ctx.fillRect(0, 0, this.cv.width, this.cv.height); return; }
@@ -4320,7 +4328,7 @@
       const lamp = document.getElementById('maplight');
       if (lamp) lamp.style.visibility = glow ? '' : 'hidden';
     }
-    const groundAlpha = 1 - 0.68 * under, eff = z * Math.min(dpr, 1.5);
+    const groundAlpha = 1 - 0.68 * under, eff = z * Math.min(this.mapDpr, 1.5);
     let gl2d = !v3on && this.v3?.usable() && this.v3.useGL !== false && !!CM.GroundGL;
     let fpLeft = 0;
     if (gl2d) {
@@ -4328,6 +4336,8 @@
       catch (err) { this.v3.disableGroundGL(err); gl2d = false; }
     }
     if (this.v3) this.v3.show(v3on || gl2d);
+    const scaledFlat = !v3on && !gl2d && this.mapDpr < dpr;
+    if (!scaledFlat) this.flatMap = null;
     ctx.setTransform(1, 0, 0, 1, 0, 0);
     if (v3on || gl2d) ctx.clearRect(0, 0, this.cv.width, this.cv.height);
     else { ctx.fillStyle = U.rgb(U.mixc(TH.fog || TH.bg, TH.bgUnder, under)); ctx.fillRect(0, 0, this.cv.width, this.cv.height); }
@@ -4344,11 +4354,24 @@
     ctx.imageSmoothingEnabled = true;
     const queue = [];
     if (!v3on) {
-      ctx.setTransform(dpr * z, 0, 0, dpr * z, dpr * this.ox, dpr * this.oy);
       if (!gl2d) {
         ctx.globalAlpha = groundAlpha;
-        this.drawFlatTiles(ctx, queue, eff);
+        if (scaledFlat) {
+          // 纯 Canvas 模式也只缩放底图，站名、线路和建设手柄始终在上层绘制。
+          const r = this.mapDpr, w = Math.max(1, Math.round(this.w * r)), h = Math.max(1, Math.round(this.h * r));
+          if (this.flatMap?.width !== w || this.flatMap.height !== h) this.flatMap = makeCanvas(w, h);
+          const base = this.flatMap.getContext('2d');
+          base.setTransform(1, 0, 0, 1, 0, 0);
+          base.clearRect(0, 0, w, h);
+          base.setTransform(r * z, 0, 0, r * z, r * this.ox, r * this.oy);
+          this.drawFlatTiles(base, queue, eff);
+          ctx.drawImage(this.flatMap, 0, 0, this.cv.width, this.cv.height);
+        } else {
+          ctx.setTransform(dpr * z, 0, 0, dpr * z, dpr * this.ox, dpr * this.oy);
+          this.drawFlatTiles(ctx, queue, eff);
+        }
       }
+      ctx.setTransform(dpr * z, 0, 0, dpr * z, dpr * this.ox, dpr * this.oy);
     }
     ctx.globalAlpha = 1;
     // ---- 图层（地面） ----

@@ -2,6 +2,14 @@
 // 设置：主题、界面大小、色盲辅助、地图标注、交通动画、声音与三路音量、自动保存；本地保存并即时生效。
 (function (CM) {
   const KEY = 'cm1.settings';
+  // 按宽高分别缩放地图。均衡用精确的 2/3，让 3840 × 2160 对应 2560 × 1440。
+  const renderPresets = {
+    eco:      { scale: 0.5,   gameFps: 30, menuFps: 15 },
+    balanced: { scale: 2 / 3, gameFps: 60, menuFps: 30 },
+    hd:       { scale: 0.8,   gameFps: 60, menuFps: 30 },
+    ultra:    { scale: 1,     gameFps: 0,  menuFps: 60 }
+  };
+  const preset = v => typeof v === 'string' && (v === 'custom' || Object.prototype.hasOwnProperty.call(renderPresets, v)) ? v : 'balanced';
   const DEF = {
     mapView: '3d',    // 本机地图视角，独立于进度与地下视图
     language: 'zh-CN',    // 仅切换显示语言，不改地图、模拟与存档中的原文
@@ -13,7 +21,7 @@
     labels: 'all',        // 地图标注：all 全部 | stations 仅车站 | none 关闭
     colorBlind: false,    // 色盲辅助配色及非颜色识别提示，只影响显示
     agents: true,         // 车辆、行人与列车动画
-    gfx: 'auto', renderer: 'auto', resolution: 'auto', renderStats: false,
+    gfx: 'auto', renderer: 'auto', renderPreset: 'balanced', resolution: 'auto', renderStats: false,
     sound: true, volume: 0.6,   // 总开关与总音量
     trainVol: 0.7, ambVol: 0.6, // 列车音效、城市环境音（v2.0）
     autosave: true,
@@ -32,6 +40,8 @@
     const s = JSON.parse(localStorage.getItem(KEY) || 'null');
     if (s) {
       for (const k in DEF) if (s[k] !== undefined) cur[k] = s[k];
+      // 升级时尊重原来选定的原生或固定分辨率。
+      if (s.renderPreset === undefined && ['native','1080p','1440p','4k'].includes(s.resolution)) cur.renderPreset = 'custom';
       if (s.detail === undefined) cur.detail = 'pro';
       // 旧版的两个标注开关合并为一项
       if (s.labels === undefined && (s.stationLabels === false || s.mapLabels === false)) cur.labels = s.stationLabels === false ? 'none' : 'stations';
@@ -42,6 +52,7 @@
   } catch (e) { /* 存储不可用时使用默认值 */ }
   const resolution = v => ['auto', 'native', '1080p', '1440p', '4k'].includes(v) ? v : 'auto';
   cur.resolution = resolution(cur.resolution);
+  cur.renderPreset = preset(cur.renderPreset);
   if (cur.mapView !== '2d') cur.mapView = '3d';
   if (cur.renderer !== 'webgl') cur.renderer = 'auto';
   cur.renderStats = cur.renderStats === true;
@@ -63,21 +74,27 @@
   if (!Array.isArray(cur.seenTips)) cur.seenTips = [];
   const Settings = {
     DEF: DEF,
+    renderPresets,
+    renderProfile: () => renderPresets[cur.renderPreset] || null,
     get: function (k) { return cur[k]; },
     // 手机采用更紧凑的基准；设置中保存的大小偏好不改写，几何定位共用实际缩放值。
     scale: function () { const value = Number(cur.uiScale), base = Number.isFinite(value) && value > 0 ? value : 1; return mqCompact && mqCompact.matches ? Math.max(0.75, base * 0.8) : base; },
     all: function () { return Object.assign({}, cur); },
     set: function (k, v) {
       if (k === 'language' && !['zh-CN', 'zh-TW', 'en'].includes(v)) v = 'zh-CN';
+      if (k === 'renderPreset') v = preset(v);
       if (k === 'resolution') v = resolution(v);
       if (k === 'mapView' && v !== '2d') v = '3d';
       if (k === 'renderer' && v !== 'webgl') v = 'auto';
       if (k === 'colorBlind' || k === 'immersive' || k === 'renderStats') v = v === true;
       if (k === 'recentColors') v = recent(v);
       if (k === 'detail') v = v === 'simple' ? 'simple' : 'pro';
-      if (cur[k] === v) return;
+      const manual = k === 'resolution' && cur.renderPreset !== 'custom';
+      if (!manual && cur[k] === v) return;
+      if (manual) cur.renderPreset = 'custom';
       cur[k] = v; save();
       Settings.apply(k);
+      if (manual) for (const f of subs) { try { f('renderPreset', cur.renderPreset); } catch (e) { console.error(e); } }
       for (const f of subs) { try { f(k, v); } catch (e) { console.error(e); } }
     },
     reset: function () {

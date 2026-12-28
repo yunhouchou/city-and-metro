@@ -538,7 +538,7 @@
     }
     if (this.ov) this.ov.visible = true;
     const THREE = this.T, cam = this.camera.position, W = CFG.W, H = CFG.H, fr = FOV * Math.PI / 180;
-    const pxAt1 = (R.h / 2) / Math.tan(fr / 2) * Math.min(R.dpr, 1.5);   // 距离 1 处每单位的像素
+    const pxAt1 = (R.h / 2) / Math.tan(fr / 2) * Math.min(this.pr, 1.5);   // 距离 1 处每单位的像素
     const tier = R.detail ? R.detail.tier : 0, maxLvl = tier >= 2 ? 32 : tier === 1 ? 64 : 256;
     const leaves = [], box = this.box, fru = this.frustum, splits=this.groundSplits||(this.groundSplits=new Map()),usedSplits=new Set();
     const visit = (lvl, ci, cj) => {

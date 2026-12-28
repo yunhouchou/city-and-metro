@@ -143,6 +143,9 @@
     if (pendingDraft === null) g.draft = null;
     CM.Economy.bindGame(g);
     CM.game = g;
+    for (const event of ['draft', 'draftLive', 'network', 'prediction', 'trafficImpact', 'speed', 'jumpDone', 'month']) {
+      g.on(event, wakeMap);
+    }
     if (CM.Fleet) CM.Fleet.ensure(g, isNew);   // 车队（v2.5）：新局的既有线路与旧存档按当前运营所需建立车队，并接入模拟
     R.closeSceneError();
     R.setGame(g);
@@ -357,10 +360,11 @@
   let sampleStart = 0, previousPaint = 0;
   const intervals = [];
   function recordPaint(t) {
-    const canvas = R.v3?.shown ? R.v3.cv : R.cv;
+    const canvas = R.v3?.shown ? R.v3.cv : R.flatMap || R.cv;
     const stats = R.stats, width = canvas.width, height = canvas.height;
-    stats.backend = R.p3 ? (R.v3.gpu?.ready && R.v3.gpu.frames ? 'WebGPU + WebGL 2' : 'WebGL 2') : '2D';
-    if (width !== stats.width || height !== stats.height || t - previousPaint > 2000) {
+    stats.backend = R.v3?.shown ? (R.p3 && R.v3.gpu?.ready && R.v3.gpu.frames ? 'WebGPU + WebGL 2' : 'WebGL 2') : '2D';
+    if (stats.idle || width !== stats.width || height !== stats.height || t - previousPaint > 2000) {
+      stats.idle = false;
       sampleStart = previousPaint = t; intervals.length = 0;
       stats.width = width; stats.height = height; stats.fps = stats.p95Ms = 0;
       ui.updateRenderStats();
@@ -377,9 +381,12 @@
     ui.updateRenderStats();
   }
   const budget = CM.frameBudget = new CM.FrameBudget();
+  const paintLimit = new CM.FrameLimiter();
   let uiDt = 0, inputAt = 0, gestureAt = -Infinity, agentDt = 0;
+  function wakeMap() { inputAt = performance.now(); }
   function resetFrameClock() {
     budget.reset(); last = inputAt = performance.now();
+    paintLimit.reset(); lastTimePaint = -Infinity;
     uiDt = agentDt = 0; gestureAt = -Infinity; R.lastFrameMs = null;
     if (document.hidden && budget.touch && CM.game) {
       R.dropThemeStash(); R.evict((R.cacheLimit?.() ?? CFG.perf.cacheMaxPx) * .5, R.frame);
@@ -388,14 +395,20 @@
   }
   document.addEventListener('visibilitychange',resetFrameClock);
   window.addEventListener('pageshow', resetFrameClock);
-  for (const ev of ['pointermove', 'pointerdown', 'wheel', 'keydown']) window.addEventListener(ev, function (e) {
+  CM.Settings.on(wakeMap);
+  for (const ev of ['pointermove', 'pointerdown', 'pointerup', 'pointercancel', 'click', 'wheel', 'keydown', 'keyup', 'resize']) window.addEventListener(ev, function (e) {
     inputAt = performance.now();
-    if (ev !== 'pointermove' || e.buttons) gestureAt = inputAt;
+    if (ev === 'pointerdown' || ev === 'wheel' || ev === 'keydown' || (ev === 'pointermove' && e.buttons)) gestureAt = inputAt;
     if (ev === 'pointerdown' || ev === 'keydown') ui.lastActionAt = inputAt;
   }, { capture: true, passive: true });
   const isStill = function (g, t) {
-    return g.speed === 0 && !g.jumping && !g.pending && !g.draft && !R.interacting && t - inputAt > 600 && !waiting && !R.warmUntil && R.cam.t === R.cam.view && !R.stats.pendingVisible
-      && !(R.fx && R.fx.length) && !R.hl && !R.cam.fly && !(R.p3 && R.v3?.modelsPending) && !R.overviewJob && !CM.Follow.active() && !CM.Tutorial.active();
+    const c = R.cam;
+    return g.speed === 0 && !g.jumping && !g.pending && !g.draft?.liveSnap && !tools.ptr && !tools.pinch && !tools.keys.size && !R.interacting
+      && t - inputAt > 600 && !waiting && !R.warmUntil && !R.overviewChanged && !R.stats.pendingVisible && !g.city.dirty.size
+      && !(R.layerFade > 0 && R.layerFade < 1)
+      && !c.fly && c.t === c.view && c.under === c.tu && Math.abs(c.tz - c.zoom) <= .001
+      && Math.abs(c.yaw - c.tyaw) <= .0001 && Math.abs(c.pitch - c.tpitch) <= .001
+      && !R.fx.length && !R.hl && !(R.p3 && R.v3?.modelsPending) && !R.overviewJob && !CM.Follow.active() && !CM.Tutorial.active();
   };
   function frame(t) {
     requestAnimationFrame(frame);
@@ -432,10 +445,22 @@
     const overlay = CM.NetMap && CM.NetMap.isOpen();
     const paintInterval = g.jumping ? CFG.perf.jumpRenderMs : g.pending && !budget.active ? CFG.perf.settlementRenderMs : 0;
     const hold = overlay || (paintInterval && t - lastTimePaint < paintInterval);
-    // 按实际时间降低静止画面的刷新频率，手势、补图与未完成的过渡动画不等待。
+    // 仅限制绘制。时钟、求解和输入按原时间步运行，相机与特效使用两次绘制的真实间隔。
     const still = !hold && isStill(g, t);
-    const paint = !hold && (!still || budget.idlePaint(t, ui.roadFlow?.animate));
-    if (paint) { lastTimePaint = t; try { R.render(dt, ui); if (!R.scenePaused && !R.contextLost) recordPaint(t); } catch (e) { if (R.is3D()) R.fail3D(e); else R.suspendScene(e); } }
+    const idle = still && !ui.roadFlow?.animate;
+    const fps = still ? 30 : CM.Settings.renderProfile()?.gameFps;
+    const paint = !hold && !idle && paintLimit.due(t, fps);
+    if (idle && !R.stats.idle) {
+      R.stats.idle = true;
+      R.stats.fps = R.stats.p95Ms = 0;
+      ui.updateRenderStats();
+    }
+    if (paint) {
+      const elapsed = R.stats.idle || !Number.isFinite(lastTimePaint) ? dt : Math.min(.1, (t - lastTimePaint) / 1000);
+      lastTimePaint = t;
+      try { R.render(elapsed, ui, dt); if (!R.scenePaused && !R.contextLost) recordPaint(t); }
+      catch (e) { if (R.is3D()) R.fail3D(e); else R.suspendScene(e); }
+    }
     // 界面与环境音是低优先级任务：镜头移动时约 20 次/秒，其余时间每帧（dt 累计，不丢时间）
     uiDt += dt;
     if (uiDt >= (still ? .08 : R.interacting ? .05 : 0)) {

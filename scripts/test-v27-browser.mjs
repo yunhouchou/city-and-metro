@@ -6,7 +6,8 @@ const root=path.resolve(fileURLToPath(new URL(process.env.CM_TEST_DIST?'../dist/
 const buildBatchOnly=!!process.env.CM_BUILD_BATCH_ONLY, draftOnly=!!process.env.CM_DRAFT_ONLY;
 const passageOnly=!!process.env.CM_PASSAGE_ONLY;
 const timeOnly=!!process.env.CM_TIME_ONLY;
-const silentCheck=buildBatchOnly||draftOnly||passageOnly||timeOnly;
+const renderOnly=!!process.env.CM_RENDER_ONLY;
+const silentCheck=buildBatchOnly||draftOnly||passageOnly||timeOnly||renderOnly;
 const geoFixture=!silentCheck&&process.env.CM_GEO_RECOVERY_ONLY?{faults:new Map([['bj',[503]]]),requests:[]}:null;
 async function simulateGeoFailure(url, response) {
   if (silentCheck && /\.(?:wav|mp3|ogg|m4a|aac|flac|opus|webm|aiff?|weba)$/i.test(decodeURIComponent(url.pathname))) {
@@ -55,10 +56,14 @@ if(silentCheck){
       if (window.CM?.View3D) CM.View3D.prototype.useGL=false;
     });
   `});
+  if(renderOnly)await send('Emulation.setEmulatedMedia',{features:[{name:'prefers-reduced-motion',value:'no-preference'}]});
   await send('Page.navigate',{url:gameURL});
 }
 await until('!!window.CM?.ui&&!!document.querySelector(".start-menu")',30000).catch(e=>{throw Error([e.message,...errors.slice(0,2)].join('\n'))});
-if(timeOnly){
+if(renderOnly){
+ const {checkRender}=await import('./render-browser-cases.mjs');
+ await checkRender({evaluate,send,until,delay,screenshot});
+}else if(timeOnly){
  const {checkTime}=await import('./time-browser-cases.mjs');
  await checkTime({evaluate,send,until,delay,screenshot});
 }else if(passageOnly){

@@ -2,6 +2,22 @@
 // 城市画面共用的尺寸策略、生成预算和绘制统计。模拟与鼠标坐标始终使用原来的单位。
 (function (CM) {
 
+  // 以目标时间递进，避免在 144/160 Hz 屏幕上把 60 帧量化到更低的整数档。
+  class FrameLimiter {
+    reset() { this.fps = this.next = 0; }
+    due(t, fps) {
+      if (!fps) { this.reset(); return true; }
+      const step = 1000 / fps;
+      if (fps !== this.fps || t >= this.next + step) {
+        this.fps = fps;
+        this.next = t;
+      }
+      if (t + 0.5 < this.next) return false;
+      this.next += step;
+      return true;
+    }
+  }
+  CM.FrameLimiter = FrameLimiter;
 
   // 按实际帧间隔和上一帧主线程余量调度，不改变游戏时钟、求解精度和玩家画质设置。
   class FrameBudget {
@@ -17,7 +33,6 @@
       this.pressure = 0;
       this.active = false;
       this.frameMs = 14;
-      this.lastIdle = -Infinity;
       this.simMs = 0;
       this.other = 5;
     }
@@ -48,10 +63,6 @@
     }
     settle() { return this.active ? Math.min(2.5,this.frameMs*.24) : this.pressure ? 4 : 6; }
     jump() { return this.small ? 5 : this.touch ? 7 : 10; }
-    idlePaint(t, animated) {
-      if(t-this.lastIdle+.6 < (animated ? 1000/30 : this.touch ? 200 : 100))return false;
-      this.lastIdle=t;return true;
-    }
     // 只降低装饰对象补充频率。已在行驶的车辆、列车及乘客仍由原始时间步推进。
     spawnInterval(rate) {
       const factor = this.pressure ? (this.touch ? 1.5 : 1.15) : 1;
@@ -114,8 +125,8 @@
       const stats = R.stats;
       const view = R.v3;
       const gl = view && view.shown && view.usable() ? view.r.getContext() : null;
-      const width = gl ? gl.drawingBufferWidth : R.cv.width;
-      const height = gl ? gl.drawingBufferHeight : R.cv.height;
+      const width = gl ? gl.drawingBufferWidth : (R.flatMap || R.cv).width;
+      const height = gl ? gl.drawingBufferHeight : (R.flatMap || R.cv).height;
       if (this.phase !== phase || stats.width !== width || stats.height !== height) {
         this.resetMeter();
         this.phase = phase;

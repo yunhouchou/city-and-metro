@@ -845,7 +845,7 @@
     const s = this.R.stats;
     if (!CM.Settings.get('renderStats') && !this.renderMeter.firstChild) return;
     this.renderMeter.textContent = CM.Settings.get('renderStats') && s.width
-      ? (s.backend ? s.backend + ' · ' : '') + s.width + ' × ' + s.height + '\n' + (s.fps ? Math.round(s.fps) + ' FPS · P95 ' + Math.round(s.p95Ms) + ' ms' : '…')
+      ? (s.backend ? s.backend + ' · ' : '') + s.width + ' × ' + s.height + '\n' + (s.idle ? '0 FPS' : s.fps ? Math.round(s.fps) + ' FPS · P95 ' + Math.round(s.p95Ms) + ' ms' : '…')
       : '';
   };
   UI.prototype.updateScale = function (R) {
@@ -3080,7 +3080,8 @@
       const c = h('div', { class: 'seg-ctl', 'data-setting': key, role: 'group' });
       const btns = opts.map(function (o) {
         return h('button', { class: S.get(key) === o[0] ? 'on' : '', 'data-silent': '1', onclick: function () {
-          if (S.get(key) === o[0]) return;
+          // 预设生效时会保留上次的手动分辨率，再点同一档也要能切回手动。
+          if (S.get(key) === o[0] && (key !== 'resolution' || S.get('renderPreset') === 'custom')) return;
           if (key === 'uiScale' && !S.reducedMotion()) document.getElementById('app').animate([{ opacity: 0.25 }, { opacity: 1 }], { duration: 380, easing: 'ease-out' });
           S.set(key, o[0]); snd('soft');
           btns.forEach(function (b, k) { b.classList.toggle('on', opts[k][0] === o[0]); });
@@ -3122,16 +3123,47 @@
     const extra = function (key) { return (UI.settingsExtra[key] || []).map(function (f) { try { return f(); } catch (e) { console.error(e); return null; } }).filter(Boolean); };
     const pages = {
       display: function () {
+        const presetNames = { eco: '节能', balanced: '均衡', hd: '高清', ultra: '极致' };
+        const presets = h('div', { class: 'render-presets', 'data-setting': 'renderPreset', role: 'group' });
+        const manualNote = h('span', { class: 'render-manual' }, '手动分辨率已生效。');
+        const manual = seg('resolution', [['auto', '自动'], ['native', '原生'], ['1080p', '1080p'], ['1440p', '1440p'], ['4k', '4K']], syncRenderChoices);
+        function syncRenderChoices() {
+          const current = S.get('renderPreset');
+          manualNote.hidden = current !== 'custom';
+          for (const b of presets.children) {
+            const on = current === b.dataset.preset;
+            b.classList.toggle('on', on);
+            b.setAttribute('aria-pressed', String(on));
+          }
+          for (const b of manual.children) {
+            if (current !== 'custom') b.classList.remove('on');
+            b.setAttribute('aria-pressed', String(b.classList.contains('on')));
+          }
+        }
+        const spec = (label, value) => h('span', null, h('span', null, label), h('strong', null, value));
+        for (const [id, p] of Object.entries(S.renderPresets)) {
+          presets.appendChild(h('button', { type: 'button', 'data-preset': id, 'data-silent': '1', onclick: function () {
+            if (S.get('renderPreset') === id) return;
+            S.set('renderPreset', id); syncRenderChoices(); snd('soft');
+          } }, h('b', null, presetNames[id], ic('check', 18)),
+          spec('地图精度', Math.round(p.scale * 100) + '%'),
+          spec('游戏帧率', p.gameFps ? p.gameFps + ' FPS' : '不限'),
+          spec('菜单帧率', p.menuFps + ' FPS')));
+        }
+        syncRenderChoices();
+        const quality = row('view3d', '画质预设', presets, [manualNote, '选择地图精度和帧率上限。界面保持原生清晰度，暂停后按需重绘。']);
+        quality.classList.add('render-quality');
         return [group('显示')].concat(extra('display'), [
           row('label', '界面语言', seg('language', [['zh-CN', '简体中文'], ['zh-TW', '繁体中文'], ['en', 'English']]), '切换后立即生效，下次启动保留此选择'),
+          quality,
           row('view3d', '地图视角', seg('mapView', [['2d', '2D', 'view2d'], ['3d', '3D', 'view3d']])),
           row('sun', '主题', seg('theme', [['light', '浅色', 'sun'], ['dark', '深色', 'moon'], ['auto', '跟随系统']], function () { self.renderThemeBtns(); })),
           row('expand', '界面大小', seg('uiScale', [[0.9, '小'], [1, '标准'], [1.15, '大']])),
           row('eyeOff', '沉浸模式', toggle('immersive'), '城市中隐藏全部界面，只看画面' + (CM.Keys.hint('ui.hideUI') ? '（' + CM.Keys.hint('ui.hideUI') + ' 切换）' : '')),
           group('地图'),
-          row('view3d', '画质', seg('gfx', [['auto', '自动'], ['standard', '标准'], ['high', '高质量']]), '自动：按画面负载调整细节。标准：减少远景细节和动画，优先流畅。高质量：保留更多细节，优先画面。'),
-        row('view3d', '渲染后端', seg('renderer', [['auto', '优先 WebGPU'], ['webgl', 'WebGL 2']]), 'WebGPU 绘制动态交通并合成画面，城市场景使用 WebGL 2。不支持时自动回退，可在渲染统计中查看。'),
-          row('expand', '渲染分辨率', seg('resolution', [['auto', '自动'], ['native', '原生'], ['1080p', '1080p'], ['1440p', '1440p'], ['4k', '4K']]), '自动按负载调整，原生跟随窗口实际像素。固定档按窗口比例缩放，手机会限制像素总量。'),
+          row('view3d', '场景细节', seg('gfx', [['auto', '自动'], ['standard', '标准'], ['high', '高质量']]), '自动：按画面负载调整细节。标准：减少远景细节和动画，优先流畅。高质量：保留更多细节，优先画面。'),
+          row('view3d', '渲染后端', seg('renderer', [['auto', '优先 WebGPU'], ['webgl', 'WebGL 2']]), 'WebGPU 绘制动态交通并合成画面，城市场景使用 WebGL 2。不支持时自动回退，可在渲染统计中查看。'),
+          row('expand', '渲染分辨率', manual, '手动选择分辨率会退出画质预设。自动档按负载调整，原生档跟随屏幕像素。移动设备会限制像素总量。'),
           row('chart', '渲染统计', toggle('renderStats'), '在地图上显示实际分辨率、绘制帧率和帧间隔 P95。暂停且画面静止时会减少重绘。'),
           row('label', '地图标注', seg('labels', [['all', '全部'], ['stations', '仅车站'], ['none', '关闭']])),
           row('car', '车辆与行人', toggle('agents'), '关闭后交通模拟照常进行，只是不显示运动的车辆和行人'),

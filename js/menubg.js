@@ -90,6 +90,8 @@
   };
   // ---------- 画布 ----------
   let cv = null, ctx = null, W = 0, H = 0, sc = 1, theme = '', cache = null, raf = 0, last = 0, on = false, offT = 0, sized = false;
+  const limiter = new CM.FrameLimiter();
+  let camera = null;
   const dark = function () { return document.documentElement.dataset.theme === 'dark'; };
   const P0 = {};
   const resize = function () {   // 画布尺寸只在首次和窗口变化后读取（每帧读 clientWidth 会触发样式计算）
@@ -161,13 +163,17 @@
   };
   const frame = function (t) {
     raf = 0; if (!on) return;
-    const dt = last ? Math.min(0.1, (t - last) / 1000) : 0;
-    if (last && dt < 0.024) { raf = requestAnimationFrame(frame); return; }   // 约 40 帧 / 秒就够流畅
-    last = t;
-    if (!document.hidden) { for (const T of trains) stepTrain(T, dt); for (const c of cars) stepCar(c, dt); draw(); }
     raf = requestAnimationFrame(frame);
+    if (document.hidden || !limiter.due(t, CM.Settings.renderProfile()?.menuFps ?? 30)) return;
+    const dt = last ? Math.min(0.1, (t - last) / 1000) : 0;
+    last = t;
+    // 背景的 CSS 镜头与车流共用帧率，避免高刷屏在两次绘制间持续合成整张底图。
+    if (camera) camera.currentTime = (camera.currentTime || 0) + dt * 1000;
+    for (const T of trains) stepTrain(T, dt);
+    for (const c of cars) stepCar(c, dt);
+    draw();
   };
-  // Redraw once if the movement preference or display scale changes on the menu.
+  // 菜单显示期间也响应系统“减少动态效果”设置。
   const reduced = function () { return CM.Settings && CM.Settings.reducedMotion ? CM.Settings.reducedMotion() : false; };
   MB.run = function (show) {
     clearTimeout(offT);
@@ -177,10 +183,14 @@
       cv = document.createElement('canvas'); cv.className = 'mbg-fx'; box.appendChild(cv); ctx = cv.getContext('2d');
       // 切换主题（视图过渡的回调里）立即按新主题重画，圆形展开的新画面里就是新配色
       new MutationObserver(function () { if (theme !== (dark() ? 'd' : 'l')) draw(); }).observe(document.documentElement, { attributes: true, attributeFilter: ['data-theme'] });
-      window.addEventListener('resize', function () { sized = false; if (cv) draw(); });
+      window.addEventListener('resize', function () { sized = false; if (!box.parentNode.classList.contains('off')) draw(); });
+      window.matchMedia?.('(prefers-reduced-motion: reduce)').addEventListener?.('change', function () {
+        if (!box.parentNode.classList.contains('off')) MB.run(true);
+      });
     }
-    document.getElementById('menubg').style.setProperty('--cm-menu-motion', reduced() ? 'paused' : 'running');
+    camera = cv.parentNode.getAnimations?.().find(a => a.animationName === 'mbg-cam');
+    document.getElementById('menubg').style.setProperty('--cm-menu-motion', reduced() || camera ? 'paused' : 'running');
     if (reduced()) { on = false; draw(); return; }
-    if (!on) { on = true; last = 0; draw(); if (!raf) raf = requestAnimationFrame(frame); }
+    if (!on) { on = true; last = 0; limiter.reset(); draw(); if (!raf) raf = requestAnimationFrame(frame); }
   };
 })(window.CM);
