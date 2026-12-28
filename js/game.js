@@ -989,9 +989,14 @@
     if (d.liveSnap) d.liveSnap = update(d.liveSnap);
   };
 
+  Game.prototype.newDraft = function (net, undoBase = false) {
+    const d = { net: net || M.clone(this.net), base: M.netBase(this.net), undo: [], redo: [], ver: 1, evalVer: -1, eval: null, compiled: null, compVer: -1, pred: { state: 'idle' } };
+    if (undoBase) pushHistory(d.undo, draftSnapshot(this.net));
+    return d;
+  };
   Game.prototype.ensureDraft = function () {
     if (!this.draft) {
-      this.draft = { net: M.clone(this.net), base: M.netBase(this.net), undo: [], redo: [], ver: 1, evalVer: -1, eval: null, compiled: null, compVer: -1, pred: { state: 'idle' } };
+      this.draft = this.newDraft();
       this.emit('draft');
     }
     return this.draft;
@@ -1047,6 +1052,45 @@
   };
   // 拖动等连续编辑：开始时记一次撤销点
   Game.prototype.beginLive = function () { const d = this.ensureDraft(); if (!d.liveSnap) d.liveSnap = draftSnapshot(d.net); };
+  // 存档与退出恢复共用。只保留最后一次完成的编辑和起草时的基准，避免把拖动中的临时状态、
+  // 预测缓存或上百份撤销记录写进存档。尚未满足开工条件的半条线也能继续画。
+  Game.prototype.draftSnapshot = function () {
+    const d = this.draft;
+    if (!d || d.net === this.net) return null;
+    const text = JSON.stringify(d.liveSnap ? readSnapshot(d.liveSnap) : d.net);
+    if ((d.liveSnap || d.net.nextId === this.net.nextId) && text === JSON.stringify(this.net)) return null;
+    return { v: 1, net: JSON.parse(text), base: d.base ? M.clone(d.base) : M.netBase(this.net) };
+  };
+  function validDraftNet(net) {
+    const record = o => o && typeof o === 'object' && !Array.isArray(o);
+    if (!record(net) || !Number.isSafeInteger(net.nextId) || net.nextId < 1) return false;
+    for (const table of [net.stations, net.segments, net.lines, net.links ?? {}]) {
+      if (!record(table)) return false;
+      for (const id in table) if (id in Object.prototype || table[id]?.id !== id) return false;
+    }
+    for (const l of Object.values(net.lines)) if (typeof l.name !== 'string') return false;
+    for (const s of Object.values(net.stations)) if (typeof s.name !== 'string' || !Number.isFinite(s.x) || !Number.isFinite(s.y)) return false;
+    for (const s of Object.values(net.segments)) {
+      if (s.a === s.b || s.a in Object.prototype || s.b in Object.prototype || s.line in Object.prototype) return false;
+      if (s.base != null && !Array.isArray(s.base)) return false;
+      if (!Array.isArray(s.pts) || !s.pts.every(p => Array.isArray(p) && Number.isFinite(p[0]) && Number.isFinite(p[1]))) return false;
+    }
+    return !M.validate(net);
+  }
+  Game.prototype.restoreDraftSnapshot = function (snapshot) {
+    try {
+      if (snapshot?.v !== 1 || !validDraftNet(snapshot.net)) return false;
+      const base = snapshot.base;
+      if (!['st', 'sg', 'ln', 'lk'].every(k => Array.isArray(base?.[k]) && base[k].every(id => typeof id === 'string'))) return false;
+      const net = M.clone(snapshot.net);
+      M.rebase(net, this.net, M.clone(base));
+      M.pruneLinks(net);
+      M.pruneShared(net);
+      // 读档状态作为继续编辑的起点，避免一次撤销清空整份草案或影响分批已建成的部分。
+      this.draft = this.newDraft(net);
+      return true;
+    } catch (error) { console.warn('无法恢复建设草案', error); return false; }
+  };
   Game.prototype.liveEdit = function (fn) { const d = this.ensureDraft(); fn(d.net); d.ver++; this.invalidatePrediction(); this.emit('draftLive'); };
   Game.prototype.endLive = function (changed) {
     const d = this.draft; if (!d || !d.liveSnap) return;
@@ -1211,7 +1255,7 @@
         this.impactReport = { status: 'waiting', at: [this.clock.y, this.clock.m] };
       }
     }
-    this.draft = null;
+    this.draft = d.batchRemainder ? this.remainingDraft(d.batchRemainder, netBefore) : null;
     this.logEvent({ tag: '建设', title: '建设完成并投入运营', desc: summary + (ev.total > 0 ? '，费用 ' + U.fmtMoney(ev.total) : '，无费用') });
     this.tasks?.quickCheck?.(this).forEach((o) => this.logTask(o));
     if (CM.Milestones) CM.Milestones.onNetwork(this);
@@ -1448,6 +1492,7 @@
       city: this.city.serialize(),
       trafficWarm: this.trafficWarmState(),
       net: this.net,
+      draft: this.draftSnapshot() || undefined,
       // 叠图只标出保存时正在运营的接驳站，避免停运或仅接了虚拟节点的车站引导邻城误接。
       intercityStops: CM.DATA.cityLink?.frontier ? CM.CityLink.nodes(this.city, this.compiled, this.year()).map(f => f.stationId) : undefined,
       econ: this.econ.serialize(),
@@ -1714,6 +1759,7 @@
         g.upgradeNote = [g.upgradeNote, ...notes].filter(Boolean).join('；');
       }
       CM.Urban?.init(g,s.urban);
+      if (s.draft != null && !g.restoreDraftSnapshot(s.draft)) g.draftRestoreFailed = true;
       complete = true;
       return g;
     } finally {

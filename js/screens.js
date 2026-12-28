@@ -134,12 +134,14 @@
       h('div', { class: 'start-menu' },
         saveNote(),
         btn('play', '开始游戏', function () { self.showMapSelect(null, 'fwd'); }, { primary: true, sub: '选择地图' }),
-        btn('clock', '继续游戏', function () { if (latest) self.loadSlot(latest.slotId); }, { disabled: !latest, sub: latest ? CM.mapDisplayName(latest.map || 'gz') + ' · ' + latest.date[0] + '年' + latest.date[1] + '月' : '暂无存档' }),
+        btn('clock', '继续游戏', function () { if (latest) self.loadSlot(latest.slotId, true); }, { disabled: !latest, sub: latest ? CM.mapDisplayName(latest.map || 'gz') + ' · ' + latest.date[0] + '年' + latest.date[1] + '月' : '暂无存档' }),
         btn('gear', '设置', function () { self.showSettings(); }),
         btn('power', '退出', function () { self.quitGame(); })),
       CM.MAPS.tutorial ? h('button', { class: 'start-learn', onclick: function () { self.showMapSelect('tutorial'); } }, ic('help', 16), h('span', null, '第一次玩？先试试'), h('b', null, '新手教程 · 青湾'), ic('chev', 14)) : null,
       !storageOk ? h('div', { class: 'callout bad', style: { marginTop: '14px' } }, ic('error'), h('div', { class: 'ct' }, '当前浏览器禁止本地存储，进度将无法自动保存。')) : null,
-      h('div', { class: 'start-foot' }, '规划地铁、改变出行、塑造城市。', h('br'),
+      h('div', { class: 'start-foot' },
+        h('b', null, CM.I18n?.get() === 'en' ? 'Community edition · Phased construction & saved drafts' : '社区修改版 · 分批建设与草案保存'), ' · ',
+        h('a', { href: 'https://city-and-metro.pages.dev/', target: '_blank', rel: 'noopener' }, CM.I18n?.get() === 'en' ? 'Original' : '原版'), h('br'),
         h('a', { href: 'LICENSE.txt', target: '_blank', rel: 'noopener' }, '© 2026 VinsonFung · 仅限非商业使用'), h('br'),
         h('a', { href: 'https://www.openstreetmap.org/copyright', target: '_blank', rel: 'noopener' }, '地图 © OpenStreetMap 贡献者 · ODbL'), ' · v' + CFG.GAME_VERSION));
     // 右上角：公告、官方社区和主题共用按钮样式；外链保留当前游戏页面。
@@ -351,7 +353,7 @@
         ch.dataset.tip = '新游戏 · 拨款随城市经济变化'; acts.appendChild(ch);
         acts.appendChild(freeParts());
       }
-      acts.appendChild(h('button', { class: 'map-mode sub', disabled: latest ? null : true, 'data-tip': latest ? latest.name + ' · ' + fmtDate(latest) : null, onclick: function () { if (latest) self.loadSlot(latest.slotId); } },
+      acts.appendChild(h('button', { class: 'map-mode sub', disabled: latest ? null : true, 'data-tip': latest ? latest.name + ' · ' + fmtDate(latest) : null, onclick: function () { if (latest) self.loadSlot(latest.slotId, true); } },
         h('span', { class: 'badge b-blue' }, ic('clock')), h('span', { class: 'grow' }, h('b', null, mp.tutorial ? '继续教程' : '继续游戏'), h('small', null, latest ? latest.name + ' · ' + fmtDate(latest) : '该地图还没有存档')), ic('chev', 16)));
       acts.appendChild(h('button', { class: 'map-mode sub', onclick: function () { self.showSaveManager(false, sel); } },
         h('span', { class: 'badge b-slate' }, ic('folder')), h('span', { class: 'grow' }, h('b', null, '读取存档'), h('small', null, games.length ? games.length + ' 个进度 · 可导入存档文件' : '暂无存档 · 可导入存档文件')), ic('chev', 16)));

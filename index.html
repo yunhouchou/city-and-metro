@@ -153,6 +153,7 @@
   <script src="js/citylink.js"></script>
   <script src="js/simplan.js"></script>
   <script src="js/game.js"></script>
+  <script src="js/build-batch.js"></script>
   <script src="js/urban.js"></script>
   <script src="js/development-needs.js"></script>
   <script src="js/development-stories.js"></script>
@@ -327,7 +328,9 @@
       document.head.appendChild(sheet);
     }
     // 先并发下载，再按依赖顺序执行。网络错误只重试缺失的文件，避免后续模块在依赖缺失时运行。
-    const urls = files.map(node => node.getAttribute('src'));
+    // GitHub Pages 从源码发布。统一刷新旧版入口缓存，构建版已带指纹的 URL 沿用原值。
+    const versioned = url => url.includes('?') ? url : url + '?v=3.7.0-draft.1';
+    const urls = files.map(node => versioned(node.getAttribute('src')));
     const main = urls.pop();
     let styled = 0, next = 0;
     function start() {
@@ -365,7 +368,7 @@
       };
       document.head.appendChild(script);
     }
-    for (const link of styles) style(link.getAttribute('href'), false);
+    for (const link of styles) style(versioned(link.getAttribute('href')), false);
     for (const url of [...urls, main]) {
       const link = document.createElement('link');
       link.rel = 'preload'; link.as = 'script'; link.href = url;

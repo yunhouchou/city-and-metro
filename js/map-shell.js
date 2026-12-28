@@ -339,7 +339,7 @@
   const onClick = T.onClick;
   T.onClick = function (x, y, mod, multi) {
     const ui = this.ui;
-    if (this.tool === 'select' && !mod && !multi && !ui._dvPick && !this.game()?.jumping && ui.mapAnalysisTap?.(x, y)) return;
+    if (this.tool === 'select' && !mod && !multi && !this.pickingBatch() && !ui._dvPick && !this.game()?.jumping && ui.mapAnalysisTap?.(x, y)) return;
     return onClick.apply(this, arguments);
   };
   // 单次建站只在确实新建车站后退出，选中已有站或无效选址不会切换工具。

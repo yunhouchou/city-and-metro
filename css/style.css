@@ -817,6 +817,30 @@ table.tbl th:first-child, table.tbl td:first-child { text-align: left; }
 #draftbar .db-sep { width: 1px; height: 22px; background: var(--line-strong); margin: 0 2px; }
 #draftbar .btn.ghost.danger:hover { background: var(--bad-soft); }
 #draftbar .iconbtn[disabled] { opacity: .35; cursor: default; }
+#draftbar .batch-open { min-height: 34px; padding: 5px 9px; color: var(--accent); background: var(--surface-2); }
+.btn.batch-detail { width: 100%; margin-bottom: 10px; justify-content: space-between; }
+.batch-panel { display: grid; grid-template-columns: minmax(0,1fr); gap: 10px; }
+.batch-total { position: sticky; z-index: 1; top: -2px; background: var(--surface-solid); border-radius: 13px; padding: 11px 12px; border: 1px solid var(--line); box-shadow: var(--shadow-sm); }
+.batch-total strong { font-size: 18px; font-variant-numeric: tabular-nums; }
+.batch-total .row { flex-wrap: wrap; gap: 6px; }
+.batch-total .btn { min-height: 38px; }
+.batch-confirm { flex: 1; justify-content: center; }
+.batch-hint { line-height: 1.5; font-size: 12px; margin: 5px 0 9px; color: var(--muted); }
+.batch-hint.bad { color: var(--bad); max-height: 65px; overflow: auto; }
+.batch-group { border: 1px solid var(--line); border-radius: 12px; overflow: hidden; }
+.batch-line, .batch-item { appearance: none; -webkit-appearance: none; background: transparent; border: 0; cursor: pointer; }
+.batch-line, .batch-caption, .batch-item { display: flex; width: 100%; text-align: left; align-items: center; gap: 10px; padding: 9px 12px; min-height: 42px; color: var(--text); overflow-wrap: anywhere; }
+.batch-line, .batch-caption { background: var(--surface-2); }
+.batch-line i { width: 6px; height: 18px; border-radius: 4px; flex: none; }
+.batch-line span { margin-left: auto; color: var(--accent); font-size: 12px; font-weight: 600; flex: none; }
+.batch-item { border-top: 1px solid var(--line); font-size: 13px; }
+.batch-item:hover, .batch-line:hover { background: var(--hover); }
+.batch-check { display: grid; place-items: center; width: 19px; height: 19px; border-radius: 6px; border: 1px solid var(--muted); flex-shrink: 0; }
+.batch-item[aria-pressed="true"] .batch-check::after { content: ""; width: 5px; height: 10px; border: solid white; border-width: 0 2px 2px 0; transform: translateY(-1px) rotate(45deg); }
+.batch-item[aria-pressed="true"] { background: rgba(13,151,139,.09); }
+.batch-item[aria-pressed="true"] .batch-check { background: #087f80; color: white; border-color: transparent; }
+.batch-item.auto { opacity: .64; }
+@media (max-height: 510px) { .batch-total { position: static; } }
 
 /* 设置：单页 */
 .card.settings { width: min(520px, calc(100vw - 32px)); padding: 20px 22px 16px; display: flex; flex-direction: column; overflow: hidden; }

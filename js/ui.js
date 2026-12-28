@@ -45,6 +45,7 @@
   UI.weekdayName = function (ck) { const w = new Date(Date.UTC(ck.y, ck.m - 1, ck.d)).getUTCDay(); return ['周日', '周一', '周二', '周三', '周四', '周五', '周六'][w] + (w === 0 || w === 6 ? '（周末）' : ''); };
   // 详情页图标与配色
   const PAGE_ICON = {
+    batch: ['hammer', 'b-teal'],
     build: ['hammer', 'b-blue'], station: ['station', 'b-teal'], line: ['route', 'b-blue'], road: ['car', 'b-orange'], zone: ['map', 'b-slate'],
     finance: ['coin', 'b-gold'], tasks: ['flag', 'b-violet'], date: ['clock', 'b-teal'], saves: ['save', 'b-blue'], help: ['help', 'b-slate'], data: ['info', 'b-slate'],
     metric: ['chart', 'b-blue'], multi: ['layers', 'b-blue'], facility: ['pin', 'b-orange'], guide: ['book', 'b-green'],
@@ -687,6 +688,11 @@
 
   // ======================== 游戏接入 ========================
   UI.prototype.attachGame = function (g) {
+    clearTimeout(this._autoT);
+    clearTimeout(this._draftT);
+    this.saving = null;
+    this._draftSeq = 0;
+    this.lastDraftChange = g.draft ? performance.now() : 0;
     this._hudFormat = null;
     this.pills.money.v._tw = this.pills.pop.v._tw = null;
     this._todoCnt = null;
@@ -712,7 +718,13 @@
       else if (top && (top.kind === 'line' || top.kind === 'fleet')) self.rerenderPage();
       if (self.opsApp) self.opsApp.refresh();
     });
-    g.on('draft', function () { self.lastDraftChange = performance.now(); self.tools.syncDraft(); self.syncSelection(); self.renderDraftbar(); self.renderToolOpts(); self.refreshObjectPage(); if (self.opsApp) self.opsApp.refresh(); });
+    g.on('draft', function () {
+      if (self.g() !== g) return;
+      self.lastDraftChange = performance.now();
+      self.draftChanged();
+      self.tools.syncDraft(); self.syncSelection(); self.renderDraftbar(); self.renderToolOpts(); self.refreshObjectPage();
+      if (self.opsApp) self.opsApp.refresh();
+    });
     g.on('draftLive', function () { self.lastDraftChange = performance.now(); });
     g.on('prediction', function () { self.refreshPrediction(); self.renderDraftbar(); });
     g.on('network', function () { self.markUnsaved(); self.rerenderPage(); });
@@ -722,7 +734,7 @@
     g.on('month', function () { self.markUnsaved(); if (!g.jumping) { self.rerenderPage(); self.scheduleAutosave(); if (g.speed > 0) snd('month'); } });   // 跳月期间页面被推进卡片盖住，结束时统一刷新（v2.6）
     g.on('month', function () { if (CM.OpsAlerts) { try { CM.OpsAlerts.record(g); } catch (e) { console.error(e); } } });
     g.on('network', function () { self.updateOpsDock(); });
-    g.on('autosave', function () { self.scheduleAutosave(); });
+    g.on('autosave', function (reason) { self.scheduleAutosave(reason === 'build' ? 0 : 700); });
     g.on('failed', function (f) { snd('fail'); if (!g.jumping) self.showFailure(f); });
     g.on('settlementError', function () {
       clearTimeout(self._autoT);
@@ -1439,6 +1451,7 @@
   };
   // 切换工具：不再占用右侧面板，工具选项显示在底部工具条上方
   UI.prototype.onToolChange = function (t) {
+    if (this.batchPick && t !== 'select') this.closePanel(true);
     snd('tool');
     if (this.compact() && this.g() && !this.g().tutorial && ['station','line','edit','demolish'].includes(t) &&
         this.topIs(['station','line','road','zone','facility'])) this.closePanel(true);
@@ -1673,7 +1686,7 @@
   // ======================== 草案栏 ========================
   UI.prototype.renderDraftbar = function () {
     const g = this.g(); const bar = this.draftbar;
-    if (!g || !g.draft) { bar.classList.add('hidden'); this._dbKey = null; this._dbEval = null; return; }
+    if (!g || !g.draft || this.batchPick) { bar.classList.add('hidden'); this._dbKey = null; this._dbEval = null; return; }
     const ev = g.draftEval(), can = g.canConfirm();
     const key = g.draft.ver + '|' + (g.fleet && g.fleet.ver) + '|' + g.clock.y + '|' + can.ok + '|' + Math.round(g.econ.funds) + '|' + g.draft.pred.state + '|' + g.draft.undo.length + '|' + g.draft.redo.length;
     if (key === this._dbKey && ev === this._dbEval) return;
@@ -1687,7 +1700,9 @@
           h('span', { class: 'pulse' }), h('b', null, '草案'), h('span', { class: 'muted' }, n + ' 项'), h('span', { class: 'cost' }, ic('coin'), U.fmtMoney(ev.total))),
         ev.conflicts.length ? h('button', { class: 'cfbadge', 'data-tip': '查看冲突位置与解决办法', onclick: function () { self.showConflicts(); } }, ic('error'), ev.conflicts.length + ' 处冲突') : null,
         ev.warnings.length && !ev.conflicts.length ? h('button', { class: 'cfbadge warn', 'data-tip': '查看提示', onclick: function () { self.open['dr-warn'] = true; self.openPage('build', null, { root: true }); } }, ic('warn'), ev.warnings.length) : null,
-        this.archaeoChip(g, ev)),
+        this.archaeoChip(g, ev),
+        ev.changed && g.buildOptions ? h('button', { class: 'btn sm ghost batch-open', 'data-tip': '选择本次建设的区间或车站，其余保留在草案里', onclick: () => this.openBatch() },
+          CM.Settings.get('language') === 'en' ? 'Build part' : '分批建设') : null),
       h('span', { class: 'db-sep' }),
       h('button', { class: 'iconbtn', 'data-tip': '撤销', 'data-act': 'build.undo', onclick: function () { self.undo(); }, disabled: !g.draft.undo.length }, ic('undo')),
       h('button', { class: 'iconbtn', 'data-tip': '重做', 'data-act': 'build.redo', onclick: function () { self.redo(); }, disabled: !g.draft.redo.length }, ic('redo')),
@@ -1721,7 +1736,7 @@
   UI.prototype.refreshObjectPage = function () {
     const top = this.stack[this.stack.length - 1];
     if (!top) return;
-    if (['build', 'station', 'line', 'multi'].indexOf(top.kind) < 0) return;
+    if (['build', 'batch', 'station', 'line', 'multi'].indexOf(top.kind) < 0) return;
     const a = document.activeElement;
     if (a && this.rBody.contains(a) && (a.tagName === 'INPUT' || a.tagName === 'TEXTAREA')) { this._pendingRefresh = true; return; }
     this.renderPage(false);
@@ -1736,18 +1751,22 @@
     const el = this.rBody.querySelector('.cf-list');
     if (el) el.scrollIntoView({ behavior: 'smooth', block: 'start' });
   };
-  UI.prototype.confirmDraft = function () {
+  UI.prototype.confirmDraft = function (batch) {
     const g = this.g();
+    // 分批面板中，快捷键不能意外确认整份草案。
+    if (this.batchPick && !batch?.keys) return;
+    if (batch?.keys && (!this.batchPick || !this.topIs(['batch']))) return;
     // 记录新增的线路、车站与区段，用于建成反馈
-    const dn = g.draft ? g.draft.net : null, on = g.net;
+    const dn = batch?.net || (g.draft ? g.draft.net : null), on = g.net;
     const newLines = [], newSt = [], newSeg = [];
     if (dn) {
       for (const id in dn.lines) if (!on.lines[id]) newLines.push(dn.lines[id]);
       for (const id in dn.stations) if (!on.stations[id]) newSt.push(dn.stations[id]);
       for (const id in dn.segments) if (!on.segments[id]) newSeg.push(dn.segments[id]);
     }
-    const r = g.confirmDraft();
-    if (!r.ok) { this.toast(r.reason, 'bad'); snd('error'); return; }
+    const r = batch?.keys ? g.confirmBatch(batch.keys, batch) : g.confirmDraft();
+    if (!r.ok) { this.toast(r.reason, 'bad'); snd('error'); if (batch?.keys) this.rerenderPage(); return; }
+    if (batch?.keys && this.topIs(['batch'])) this.closePanel(true);
     // 通车音效按新建区段所属线路车辆的型式（v3.6）：有轨电车、轻轨、胶轮车各一套，混建时取段数最多的一种
     let bs = 'build'; const FL = CM.Fleet;
     if (FL && FL.formForLine && newSeg.length) { const LF = FL.lineForms(g), cnt = {}; let bn = 0; for (const s of newSeg) { const k = FL.sfxOf(FL.formForLine(g, s.line, g.net.lines[s.line], LF)); cnt[k] = (cnt[k] || 0) + 1; if (cnt[k] > bn) { bn = cnt[k]; bs = 'build' + k; } } }
@@ -2230,6 +2249,7 @@
   UI.prototype.closePanel = function (silent) {
     if (!silent && this.stack.length) snd('close');
     this.stack = []; this.live = []; this.multi = null; this.roadFlow = null;
+    this.clearBatch();
     if (this.right.contains(document.activeElement)) document.activeElement.blur();
     this.right.inert = true;
     this.right.setAttribute('aria-hidden', 'true');
@@ -2250,6 +2270,7 @@
     const top = this.stack[this.stack.length - 1];
     if (!top || !this.g()) { this.closePanel(true); return; }
     this.live = []; this.roadFlow = null;
+    if (top.kind !== 'batch') this.clearBatch();
     // 网络刚变化、车站客流尚未按新网络统计时渲染的页面：统计完成后自动重绘一次（见 tick）
     this.pageDailyStale = !!this.g().model.dailyStale;
     const scroll = anim ? 0 : this.rBody.scrollTop;
@@ -2447,6 +2468,113 @@
   UI.prototype.flyTo = function (x, y, z) { this.R.flyTo(x, y, z || Math.max(this.R.cam.zoom, 22)); };
 
   // ======================== 页面：建设 ========================
+  UI.prototype.clearBatch = function () {
+    if (!this.batchPick) return;
+    this.batchPick = this.batchHighlight = null;
+    this.renderDraftbar();
+  };
+  UI.prototype.openBatch = function () {
+    const g = this.g(), t = this.tools;
+    if (!g?.draft || !g.buildOptions) return;
+    if (g.draft.liveSnap || t.bends.length) { this.toast('请先结束拖动，或把正在绘制的区间接到车站。', 'info'); return; }
+    t.setTool('select');
+    this.selection = this.multi = this.highlightLine = this.hoverConflict = null;
+    this.openPage('batch', null, { root: true });
+  };
+  UI.prototype.page_batch = function () {
+    const g = this.g(), d = g.draft, page = this.stack[this.stack.length - 1];
+    if (!d || (page.owner && page.owner !== d)) return null;
+    page.owner = d;
+    const opts = g.buildOptions(), net = d.net;
+    const en = CM.Settings.get('language') === 'en', tr = (cn, english) => en ? english : cn;
+    const el = h('div', { class: 'batch-panel' }), buttons = [], lineButtons = [];
+    const keys = new Set(opts.items.map(i => i.key));
+    const selected = page.selected = new Set([...(page.selected || [])].filter(k => keys.has(k)));
+    const summary = h('b'), cost = h('strong', { class: 'num' });
+    const hint = h('div', { class: 'batch-hint', role: 'status' });
+    const clear = h('button', { class: 'btn sm ghost', onclick: () => { selected.clear(); refresh(); } }, tr('清空选择', 'Clear'));
+    let quote;
+    const confirm = h('button', { class: 'btn primary batch-confirm', onclick: () => {
+      if (!quote || !quote.ok || !el.isConnected) return;
+      this.confirmDraft({ keys: [...selected], net: quote.net, draft: d, ver: quote.ver, total: quote.ev.total });
+    } }, ic('hammer', 16), tr('确认本批', 'Build selection'));
+    el.append(h('div', { class: 'batch-total' },
+      h('div', { class: 'row between' }, summary, cost), hint, h('div', { class: 'row' }, clear, confirm)),
+      h('div', { class: 'note batch-note' }, tr('点地图或下方列表选择。区间自动带上所需新站，未选工程留在草案里。', 'Tap the map or list. Required new stops are included. Other work stays in the draft.')));
+    const toggle = key => {
+      if (!keys.has(key)) return false;
+      if (selected.has(key)) selected.delete(key); else selected.add(key);
+      refresh(); return true;
+    };
+    const row = item => {
+      const btn = h('button', { class: 'batch-item', onclick: () => toggle(item.key) },
+        h('span', { class: 'batch-check', 'aria-hidden': 'true' }), h('span', null, item.label));
+      btn.dataset[item.kind] = item.id;
+      buttons.push([btn, item]); return btn;
+    };
+    const groups = new Map();
+    for (const item of opts.items) if (item.kind === 'segment') {
+      if (!groups.has(item.line)) groups.set(item.line, []);
+      groups.get(item.line).push(item);
+    }
+    for (const [lid, items] of groups) {
+      const l = net.lines[lid], block = h('div', { class: 'batch-group' });
+      const ctl = h('button', { class: 'batch-line', 'data-line': lid, onclick: () => {
+        const all = items.every(i => selected.has(i.key));
+        for (const i of items) if (all) selected.delete(i.key); else selected.add(i.key);
+        refresh();
+      } }, h('i', { style: { background: AX.line(l) } }), h('b', null, l.name), h('span'));
+      lineButtons.push([ctl, items]); block.appendChild(ctl);
+      // 按交路顺序展示，同一支线的公共区间只出现一次。
+      const order = new Map();
+      for (const rt of M.lineTopo(net, lid).routes) for (const ref of rt.segs) if (!order.has(ref.id)) order.set(ref.id, order.size);
+      items.sort((a, b) => (order.get(a.id) ?? Infinity) - (order.get(b.id) ?? Infinity));
+      for (const item of items) block.appendChild(row(item));
+      el.appendChild(block);
+    }
+    for (const [kind, label] of [['station', tr('单独选站', 'Stations')], ['link', tr('换乘通道', 'Transfer passages')], ['line', tr('线路调整', 'Line changes')]]) {
+      const items = opts.items.filter(o => o.kind === kind);
+      if (items.length) el.append(h('div', { class: 'batch-group' }, h('b', { class: 'batch-caption' }, label), ...items.map(row)));
+    }
+    if (opts.deferred || !opts.items.length) el.appendChild(h('div', { class: 'note' },
+      tr('拆除、合并或拆分线路等关联改动留在原草案中。请在完成其他批次后，核对剩余工程再整份确认。', 'Demolitions and network restructuring stay in the draft. Review and confirm them together after the other phases.')));
+    const empty = tr('未选工程', 'Nothing selected');
+    let stamp;
+    const version = () => [d.ver, g.clock.y, g.fleet?.ver, g.econ.funds, g.econ.capex, !!g.pending, !!g.jumping].join('/');
+    const refresh = () => {
+      stamp = version();
+      quote = selected.size ? g.previewBatch([...selected]) : null;
+      if (quote) quote.ver = d.ver;
+      const stations = quote?.stations || new Set(), segs = quote?.segs || new Set();
+      this.batchHighlight = { stations, segs };
+      const n = [...stations].filter(id => !M.isVirt(net.stations[id])).length;
+      const included = quote?.chosen || selected;
+      for (const [btn, item] of buttons) {
+        const direct = selected.has(item.key);
+        const auto = !direct && (included.has(item.key) || (item.kind === 'station' && !g.net.stations[item.id] && stations.has(item.id)));
+        btn.setAttribute('aria-pressed', String(direct || auto));
+        btn.classList.toggle('auto', auto);
+        btn.disabled = auto;
+      }
+      for (const [ctl, items] of lineButtons) {
+        const all = items.every(i => selected.has(i.key));
+        ctl.setAttribute('aria-pressed', String(all));
+        ctl.lastChild.textContent = all ? tr('取消全选', 'Clear line') : tr('全选区间', 'Select line');
+      }
+      summary.textContent = !quote ? empty : tr(segs.size + ' 段 · 涉及 ' + n + ' 站', segs.size + ' sections · ' + n + ' stops');
+      cost.textContent = quote?.ev ? U.fmtMoney(quote.ev.total) : '—';
+      confirm.disabled = !quote?.ok; clear.disabled = !selected.size;
+      hint.classList.toggle('bad', !!quote && !quote.ok);
+      hint.textContent = !quote ? tr('可选整条线，也可只建其中几站。', 'Select a line or individual sections.') :
+        !quote.ok ? quote.ev?.conflicts[0]?.msg || quote.reason :
+        tr('费用包含所需配车。浅色勾选项会一同建设。', 'Includes required trains. Faded checks indicate dependencies.');
+    };
+    this.batchPick = (kind, id) => el.isConnected && toggle((kind === 'seg' ? 'segment' : 'station') + ':' + id);
+    this.renderDraftbar();
+    refresh();
+    this.live.push(() => { if (el.isConnected && stamp !== version()) refresh(); });
+    return { title: tr('分批建设', 'Build in phases'), el };
+  };
   UI.prototype.page_build = function () {
     const g = this.g(), self = this;
     const el = h('div');
@@ -2455,6 +2583,8 @@
       return { title: '建设草案', el: el };
     }
     const ev = g.draftEval();
+    if (ev.changed && g.buildOptions) el.appendChild(h('button', { class: 'btn batch-detail', onclick: () => this.openBatch() },
+      ic('hammer', 16), CM.Settings.get('language') === 'en' ? 'Choose work for this phase' : '分批建设 · 选择本次工程', ic('chev', 14)));
     if (ev.conflicts.length) el.appendChild(this.conflictBlock(ev));
     else if (ev.changed) el.appendChild(this.callout('good', 'good', '没有冲突，可以确认建设。'));
     const nAdd = ev.changes.add.length, nMod = ev.changes.mod.length, nDel = ev.changes.del.length;
@@ -3014,7 +3144,7 @@
       game: function () {
         return [group('进度'),
           row('info', '信息详略', seg('detail', [['simple', '简洁'], ['pro', '专业']]), '简洁：只显示关键数字，详细说明可展开。专业：显示完整信息。'),
-          row('save', '自动保存', toggle('autosave'), '暂停、每月结算与每次建设后自动保存'),
+          row('save', '自动保存', toggle('autosave'), CM.Settings.get('language') === 'en' ? 'Save after planning, construction, pausing and monthly settlement' : '编辑草案、建设、暂停及每月结算后自动保存'),
           group('时间'),
           row('clock', '停运时段快速掠过', toggle('nightFast'), '地铁停运的 00:00–06:00 按所选速度的 ' + CFG.time.nightFast + ' 倍推进，一天更快过去；结算与客流不受影响'),
           row('hourglass', '高峰慢放', toggle('peakSlow'),'工作日早高峰（7–9 时）与晚高峰（17–19 时）自动按 1× 运行，高峰结束后恢复所选速度；也可在顶栏的更多倍速中' + (CM.Keys.hint('time.peakSlow') ? '（' + CM.Keys.hint('time.peakSlow') + '）' : '') + '切换'),
@@ -3312,22 +3442,27 @@
         h('button', { class: 'btn' + (slotId ? '' : ' primary'), onclick: function () { if (self.g()) self.closeScreen(); else self.showStart(); } }, '返回'),
         slotId ? h('button', { class: 'btn primary', onclick: function () { self.loadSlot(slotId); } }, '重试载入') : null)));
   };
-  UI.prototype.loadSlot = function (slotId) {
+  UI.prototype.loadSlot = function (slotId, resume) {
     const self = this, g = this.g();
     const load = function () {
       if (CM.isLoading() || self.g() !== g) return;
       if (g?.pending || g?.jumping) { self.toast('正在结算，请稍候', 'info'); return; }
       // 读 IndexedDB 和备份期间先暂停旧进度，避免切图前刚好进入尚未提交的月结。
       if (g?.speed > 0) g.setSpeed(0);
+      clearTimeout(self._autoT);
+      clearTimeout(self._draftT);
       const request = self._slotLoadRequest = {};
       self.showLoading('正在读取存档…', 'load', CM.Save.slotInfo(slotId)?.map);
-      CM.Save.load(slotId).then(function (data) { if (self._slotLoadRequest === request) { self._loadingSlotId = slotId; CM.loadGame(data); } }, function (e) {
+      CM.Save.load(slotId, resume).then(function (data) {
+        if (self._slotLoadRequest !== request) return;
+        self._slotLoadRequest = null; self._loadingSlotId = slotId; CM.loadGame(data);
+      }, function (e) {
         if (self._slotLoadRequest !== request) return; self._slotLoadRequest = null;
         self.showLoadError(e, slotId);
       });
     };
-    if (g && (!this.isSaved() || g.draft?.liveSnap || g.draft && g.draftEval().changed)) {
-      this.confirm('载入存档？', '载入后会舍弃未保存的进度和未确认的建设草案。', '放弃改动并载入', load, true, 'folder');
+    if (g && (!this.isSaved() || g.draft?.liveSnap)) {
+      this.confirm('载入存档？', CM.Settings.get('language') === 'en' ? 'Unsaved progress and draft edits will be lost.' : '载入后会舍弃尚未保存的进度和草案修改。', '放弃改动并载入', load, true, 'folder');
     } else load();
   };
   // 返回主菜单：先确认最新状态已成功保存；保存失败时保留当前游戏
@@ -3345,6 +3480,7 @@
     if (!g) { go(); return; }
     const leave = function () {
       if (g.speed > 0) self.setSpeed(0);   // 先暂停，保证保存的就是离开时的状态
+      if (g.draft?.liveSnap) self.tools.cancelDrag();
       if (self.isSaved()) { go(); return; }
       // 保存很快时不弹出保存卡片（以前会一闪而过）；超过 0.35 秒才显示
       self.showBusy && self.showBusy(true);
@@ -3358,17 +3494,12 @@
           self.callout('bad', 'error', (r && r.error) || '当前进度未能保存。'),
           h('div', { class: 'note' }, '当前游戏仍保留在内存中。可以重试，或先「导出当前进度」作为备份。'),
           h('div', { class: 'modal-actions' },
-            h('button', { class: 'btn danger', onclick: function () { go(); } }, '不保存，直接返回'),
+            h('button', { class: 'btn danger', onclick: function () { CM.Save.clearDraft(g.id, self.save.key); go(); } }, '不保存，直接返回'),
             h('button', { class: 'btn', onclick: function () { self.closeScreen(); } }, '留在游戏'),
             h('button', { class: 'btn primary', onclick: function () { self.closeScreen(); leave(); } }, '重试保存'))));
       });
     };
-    const ev = g.draft ? g.draftEval() : null;
-    if (ev?.changed) {
-      const { add, mod, del } = ev.changes;
-      const count = add.length + mod.length + del.length;
-      this.confirm('返回主菜单？', '未确认的建设草案不会保存（' + count + ' 项修改）。当前进度会先保存，再返回主菜单。', '放弃草案并返回', leave, true, 'home');
-    } else leave();
+    leave();
   };
 
   // ======================== 保存 ========================
@@ -3378,20 +3509,43 @@
     const g = this.g(), s = this.save;
     if (!g || s.state !== 'saved' || !s.clock) return false;
     const c = g.clock;
-    return s.rev === g.rev && s.clock.y === c.y && s.clock.m === c.m && s.clock.d === c.d && Math.abs(s.clock.minute - c.minute) < 1;
+    return s.draftSeq === this._draftSeq && s.rev === g.rev && s.clock.y === c.y && s.clock.m === c.m && s.clock.d === c.d && Math.abs(s.clock.minute - c.minute) < 1;
   };
-  UI.prototype.saveSnap = function (g) { return { rev: g.rev, clock: Object.assign({}, g.clock) }; };
-  UI.prototype.markSaved = function (g, at, snap) { this.save = Object.assign({ state: 'saved', at: at, msg: '' }, snap || this.saveSnap(g)); };
-  UI.prototype.scheduleAutosave = function () {
-    const self = this;
+  UI.prototype.saveSnap = function (g) {
+    return { rev: g.rev, draftSeq: this._draftSeq, netHash: U.fnv(JSON.stringify(g.net)), clock: Object.assign({}, g.clock) };
+  };
+  UI.prototype.markSaved = function (g, at, snap, slot) {
+    this.save = Object.assign({ state: 'saved', at: at, msg: '', key: slot?.key, slotId: slot?.slotId,
+      updatedAt: slot?.updatedAt ?? slot?.savedAt }, snap || this.saveSnap(g));
+    // 写入期间可能又画了新站，不能让旧快照把它标为已保存。
+    if (this.save.draftSeq !== this._draftSeq) {
+      this.markUnsaved();
+      this.checkpointDraft();
+      this.scheduleAutosave(0);
+    }
+  };
+  UI.prototype.checkpointDraft = function () {
+    const g = this.g();
+    if (!g || this._slotLoadRequest || CM.isLoading()) return;
+    if (this.save.draftSeq !== this._draftSeq || (g.draft && this.save.rev !== g.rev)) CM.Save.checkpointDraft(g, this.save);
+  };
+  UI.prototype.draftChanged = function () {
+    const g = this.g();
+    this._draftSeq++;
+    this.markUnsaved();
+    clearTimeout(this._draftT);
+    this._draftT = setTimeout(() => { if (this.g() === g) this.checkpointDraft(); }, 150);
+    this.scheduleAutosave();
+  };
+  UI.prototype.scheduleAutosave = function (delay = 700) {
+    const self = this, g = this.g();
     if (!CM.Settings.get('autosave')) return;
     clearTimeout(this._autoT);
-    const game = this.g();
     this._autoT = setTimeout(function () {
-      if (!game || game !== self.g() || !CM.Settings.get('autosave') || self.isSaved()) return;
-      if (game.jumping || game.pending || game.draft?.liveSnap || self.saving) self.scheduleAutosave();
+      if (!g || self.g() !== g || self._slotLoadRequest || !CM.Settings.get('autosave') || self.isSaved()) return;
+      if (g.jumping || g.pending || g.draft?.liveSnap || self.saving) self.scheduleAutosave();
       else self.doAutosave(false, true);
-    }, 700);
+    }, delay);
   };
   // 自动保存；返回 Promise<{ok, error}>。force：返回菜单等场合，等待进行中的保存结束后再保存最新状态
   UI.prototype.doAutosave = function (force, background) {
@@ -3408,9 +3562,9 @@
     const ver = this.saveSeq = (this.saveSeq || 0) + 1;
     const snap = this.saveSnap(g);
     this.saving = CM.Save.save(g, 'auto', { background: !!background && !force }).then(function (r) {
-      self.saving = null;
+      if (self.saveSeq === ver) self.saving = null;
       if (self.g() !== g) return r;
-      if (r.ok) { if (self.saveSeq === ver) self.markSaved(g, r.savedAt, snap); }
+      if (r.ok) { if (self.saveSeq === ver) self.markSaved(g, r.savedAt, snap, r); }
       else { self.save = Object.assign({}, self.save, { state: 'error', at: Date.now(), msg: r.error }); self.toast('自动保存失败：' + r.error, 'bad'); }
       return r;
     });
@@ -3423,7 +3577,7 @@
     const self = this, snap = this.saveSnap(g);
     const pending = CM.Save.save(g, 'manual', { slotId: slotId, label: label || ('手动存档 ' + g.clock.y + '年' + g.clock.m + '月') }).then(function (r) {
       if (self.g() !== g) return r;
-      if (r.ok) { self.markSaved(g, r.savedAt, snap); self.toast('已保存到本地（' + (r.size / 1024).toFixed(0) + ' KB）', 'good'); }
+      if (r.ok) { self.markSaved(g, r.savedAt, snap, r); self.toast('已保存到本地（' + (r.size / 1024).toFixed(0) + ' KB）', 'good'); }
       else { self.save = Object.assign({}, self.save, { state: 'error', at: Date.now(), msg: r.error }); self.toast('保存失败：' + r.error, 'bad'); }
       self.rerenderPage();
       if (self.screenRefresh) self.screenRefresh();
