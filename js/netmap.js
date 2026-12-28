@@ -1371,7 +1371,12 @@
         requestAnimationFrame(function () { setTimeout(function () { if (job === openJob && NetMap.isOpen()) render(); }, 0); });
       } else render();
     },
-    close: function () { tgt = null; ++openJob; if (CM.NetReplay) CM.NetReplay.stop(true); if (root) { root.classList.add('hidden'); root.innerHTML = ''; } },
+    close: function () {
+      tgt = null; ++openJob;
+      if (CM.NetReplay) CM.NetReplay.stop(true);
+      if (NetMap.isOpen()) CM.R?.requestPaint?.('screen');
+      if (root) { root.classList.add('hidden'); root.innerHTML = ''; }
+    },
     exportPNG: function () { exportPNG(); },
     paper: function () { return palette().paper; },
     // 当前线网的线路图缩略图（城市总评的海报用）：不打开窗口，也不改变窗口里正在看的内容

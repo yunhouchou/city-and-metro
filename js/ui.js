@@ -818,8 +818,12 @@
       this.lastSlow = now;
       this.updateBanner();
       this.renderDraftbar();
-      if (now - this.lastAuto > 5 * 60 * 1000 && this.save.state !== 'saving' && !this.isSaved() && CM.Settings.get('autosave')) this.doAutosave(false, true);
     }
+    this.maintainPaused(g, now);
+  };
+  // 这些到期任务不依赖绘图或界面轮询，地图休眠时也必须能执行。
+  UI.prototype.maintainPaused = function (g, now) {
+    if (now - this.lastAuto > 5 * 60 * 1000 && this.save.state !== 'saving' && CM.Settings.get('autosave') && !this.isSaved()) this.doAutosave(false, true);
     const d = g.draft;
     if (d && (d.pred.state === 'idle' || d.pred.state === 'stale') && !this.tools.drag && this.lastDraftChange && now - this.lastDraftChange > 1200 && d.autoVer !== d.ver && !g.jumping && !g.pending) {
       d.autoVer = d.ver;
@@ -841,12 +845,44 @@
     this.tools.drawOverlay(ctx, R); if (this.tools.tagRect || this.tools.tagPrev) this.placeTip(this.tools.tagRect); if (CM.Corp) CM.Corp.drawOverlay(ctx, R, this); this.updateScale(R); this.updateCompass(R); };
   // 比例尺：画面中心横向 100 px 对应的地面距离，长度取 1-2-5 序列里不超过约 120 px 的最大值；只在内容变化时写入
   const SCALE_M = [10, 20, 50, 100, 200, 500, 1000, 2000, 5000, 10000, 20000, 50000, 100000];
+  // 速率来自实际累计值的差。休眠时保持静态，避免统计本身又成为重绘源。
+  const renderReasons = {
+    running: ['游戏运行','Running'], disabled: ['暂停节能已关','Always on'], gesture: ['操作中','Input'],
+    hover: ['鼠标悬停','Hover'], wheel: ['缩放','Zoom'], camera: ['镜头移动','Camera'],
+    visible: ['回到前台','Page shown'], settings: ['设置变更','Settings'], waiting: ['等待静止','Settling'],
+    scene: ['场景准备','Scene'], screen: ['关闭面板','Panel closed'], backend: ['图形设备','Renderer'],
+    traffic: ['客流更新','Traffic'], trafficImpact: ['客流更新','Traffic'], prediction: ['客流预测','Forecast'],
+    tiles: ['地图分块','Map tiles'], models: ['模型加载','Models'], highlight: ['高亮特效','Highlight'],
+    labels: ['文字标注','Labels'], layer: ['图层更新','Map layer'], speed: ['切换速度','Speed'],
+    jump: ['跳月中','Fast forward'], jumpDone: ['跳月完成','Skip finished'], settlement: ['结算中','Settlement'],
+    draft: ['草案变动','Draft'], draftLive: ['编辑草案','Editing'], network: ['线网变动','Network'],
+    resize: ['尺寸变化','Resize'], tasksUpdated: ['任务更新','Tasks'], finance: ['财务更新','Finance']
+  };
   UI.prototype.updateRenderStats = function () {
-    const s = this.R.stats;
-    if (!CM.Settings.get('renderStats') && !this.renderMeter.firstChild) return;
-    this.renderMeter.textContent = CM.Settings.get('renderStats') && s.width
-      ? (s.backend ? s.backend + ' · ' : '') + s.width + ' × ' + s.height + '\n' + (s.idle ? '0 FPS' : s.fps ? Math.round(s.fps) + ' FPS · P95 ' + Math.round(s.p95Ms) + ' ms' : '…')
-      : '';
+    const s = this.R.stats, mode = CM.Settings.get('renderStats'), el = this.renderMeter;
+    if (!mode && !el.firstChild) return;
+    let text = '';
+    if (mode && s.width) {
+      text = (s.backend ? s.backend + ' · ' : '') + s.width + ' × ' + s.height + '\n' +
+        (s.idle ? '0 FPS' : s.fps ? s.fps + ' FPS · P95 ' + Math.round(s.p95Ms) + ' ms' : '…');
+      if (mode === 'detail') {
+        const en = CM.Settings.get('language') === 'en';
+        const tr = (cn, english) => en ? english : cn;
+        const reason = key => renderReasons[key]?.[en ? 1 : 0] || tr('操作','Input');
+        const rate = key => s.idle ? 0 : s.rates?.[key] ?? '–';
+        const pending = (s.pendingVisible || 0) + (this.R.p3 ? this.R.v3?.modelsPending || 0 : 0);
+        text += ' · ' + (s.idle ? tr('休眠','Sleeping') : reason(s.reason)) + '\n' + [
+          tr('每秒绘制','Draws/s') + ' ' + rate('map') + '   rAF ' + rate('raf') + '   HUD ' + rate('hud'),
+          tr('底图','Base') + ' ' + rate('base') + '   3D ' + rate('scene') + '   ' + tr('建筑','Buildings') + ' ' + rate('buildings'),
+          tr('地铁','Metro') + ' ' + rate('metro') + '   ' + tr('交通','Traffic') + ' ' + rate('actors') + '   ' + tr('标注','Labels') + ' ' + rate('labels'),
+          tr('工具','Tools') + ' ' + rate('overlay') + '   ' + tr('WebGL 调用','GL calls') + ' ' + rate('gl'),
+          tr('WebGPU 提交','GPU submits') + ' ' + rate('gpu') + '   ' + tr('待绘','Pending') + ' ' + pending,
+          tr('累计','Total') + ' ' + s.counts.map + '   ' + tr('唤醒','Wake') + ' · ' + reason(s.lastWake)
+        ].join('\n');
+      }
+    }
+    el.classList.toggle('detailed', mode === 'detail');
+    if (el.textContent !== text) el.textContent = text;
   };
   UI.prototype.updateScale = function (R) {
     const el = this.scaleBar; if (!el) return;
@@ -874,6 +910,7 @@
   const setT = function (el, text) { if (el._t !== text) { el._t = text; el.textContent = text; } };
   UI.prototype.updateTop = function () {
     const g = this.g(), c = this.pills, d = g.model.daily || {};
+    if (this.R.stats?.counts) this.R.stats.counts.hud++;
     // 数值相同也可能换了语言、币制或游戏模式，旧的数字动画不能写回新界面。
     const free = g.econ.isFree(), money = CFG.money, lang = CM.I18n?.get() || 'zh-CN';
     const prevFormat = this._hudFormat;
@@ -950,12 +987,7 @@
     if (this.taskCnt.textContent !== String(n)) this.taskCnt.textContent = n;
     this.taskCnt.dataset.level = todo.n ? (todo.urgent ? 'urgent' : 'warn') : 'active';
     this.taskCnt.style.display = n ? '' : 'none';
-    const s = this.save;
-    this.hbtns.menu.classList.toggle('warn-dot', s.state === 'error');
-    // 存档状态：保存中在菜单按钮上显示脉动小点；悬停提示注明是否已保存
-    this.hbtns.menu.classList.toggle('saving-dot', s.state === 'saving');
-    const mt = '菜单 · ' + this.saveStatusText();
-    if (mt !== this._menuTip) { this._menuTip = mt; this.hbtns.menu.setAttribute('data-tip', mt); }
+    this.refreshSaveIndicator();
     this.pauseChip.classList.toggle('hidden', !(g.speed === 0 && !g.jumping && this.screen.classList.contains('hidden')));
     const metrics = this.top.querySelector('.cluster.metrics');
     if (metrics && !this._metricsObserver && typeof ResizeObserver === 'function') {
@@ -978,6 +1010,14 @@
     this.hbtns.tasks.classList.toggle('on', !!top && top.kind === 'tasks');
   };
   // 存档状态：注明已保存的是哪个游戏时刻，避免把旧快照当作当前进度
+  UI.prototype.refreshSaveIndicator = function () {
+    const s = this.save;
+    this.hbtns.menu.classList.toggle('warn-dot', s.state === 'error');
+    // 存档状态：保存中在菜单按钮上显示脉动小点；悬停提示注明是否已保存
+    this.hbtns.menu.classList.toggle('saving-dot', s.state === 'saving');
+    const mt = '菜单 · ' + this.saveStatusText();
+    if (mt !== this._menuTip) { this._menuTip = mt; this.hbtns.menu.setAttribute('data-tip', mt); }
+  };
   UI.prototype.saveStatusText = function () {
     const s = this.save;
     const at = s.clock ? s.clock.y + '年' + s.clock.m + '月' + s.clock.d + '日 ' + U.fmtClock(s.clock.minute) : '';
@@ -1905,6 +1945,7 @@
     this.placeFeed();
   };
   UI.prototype.setLayer = function (id) {
+    this.R.requestPaint?.('layer');
     if (id === 'commute') id = 'flow';
     const changed = id !== this.layer;
     if (changed) snd('soft');
@@ -2901,6 +2942,7 @@
     for (const dialog of this.screen.querySelectorAll('dialog[open]')) dialog.close();
   };
   UI.prototype.openScreen = function (card, onEsc, cls, tr) {
+    this._jp = null;
     this.closeScreenDialogs();
     this.toggleLayerPanel(false);
     if (this.tools) { this.tools.keys.clear(); this.tools.keyMods = {}; }
@@ -2931,7 +2973,12 @@
     if (!/\bld-screen\b/.test(cls || '')) { this._ld = null; this.stageBg(null); }
     this.screenEsc = onEsc || null;
   };
-  UI.prototype.closeScreen = function () { this.closeScreenDialogs(); if (this._keyCap) this._keyCap(); this._ld = null; this.screen.className = 'hidden'; this.screenEsc = null; this.screenRefresh = null; this.stageBg(null); };
+  UI.prototype.closeScreen = function () {
+    this._jp = null;
+    this.closeScreenDialogs(); if (this._keyCap) this._keyCap(); this._ld = null;
+    this.screen.className = 'hidden'; this.screenEsc = null; this.screenRefresh = null; this.stageBg(null);
+    this.R.requestPaint?.('screen');
+  };
   // 载入背景（v2.2）：所选城市的地图画面铺满全屏（模糊、提亮），载入卡片浮在上面；from 为选择地图里地图画面的位置，
   // 给出时由该处放大到全屏，否则直接淡入。src 为 null 时淡出
   UI.prototype.stageBg = function (src, from) {
@@ -3079,12 +3126,15 @@
     const seg = function (key, opts, after) {
       const c = h('div', { class: 'seg-ctl', 'data-setting': key, role: 'group' });
       const btns = opts.map(function (o) {
-        return h('button', { class: S.get(key) === o[0] ? 'on' : '', 'data-silent': '1', onclick: function () {
-          // 预设生效时会保留上次的手动分辨率，再点同一档也要能切回手动。
-          if (S.get(key) === o[0] && (key !== 'resolution' || S.get('renderPreset') === 'custom')) return;
+        return h('button', { class: S.get(key) === o[0] ? 'on' : '', 'aria-pressed': String(S.get(key) === o[0]), 'data-silent': '1', onclick: function () {
+          if (S.get(key) === o[0]) return;
           if (key === 'uiScale' && !S.reducedMotion()) document.getElementById('app').animate([{ opacity: 0.25 }, { opacity: 1 }], { duration: 380, easing: 'ease-out' });
           S.set(key, o[0]); snd('soft');
-          btns.forEach(function (b, k) { b.classList.toggle('on', opts[k][0] === o[0]); });
+          btns.forEach(function (b, k) {
+            const on = opts[k][0] === o[0];
+            b.classList.toggle('on', on);
+            b.setAttribute('aria-pressed', String(on));
+          });
           if (after) after();
         } }, o[2] ? ic(o[2]) : null, o[1]);
       });
@@ -3123,36 +3173,48 @@
     const extra = function (key) { return (UI.settingsExtra[key] || []).map(function (f) { try { return f(); } catch (e) { console.error(e); return null; } }).filter(Boolean); };
     const pages = {
       display: function () {
-        const presetNames = { eco: '节能', balanced: '均衡', hd: '高清', ultra: '极致' };
+        const presetNames = { eco: '节能', balanced: '均衡', hd: '高清', ultra: '极致', custom: '自定义' };
+        const details = { auto: '自动', standard: '标准', high: '高质量' };
         const presets = h('div', { class: 'render-presets', 'data-setting': 'renderPreset', role: 'group' });
-        const manualNote = h('span', { class: 'render-manual' }, '手动分辨率已生效。');
-        const manual = seg('resolution', [['auto', '自动'], ['native', '原生'], ['1080p', '1080p'], ['1440p', '1440p'], ['4k', '4K']], syncRenderChoices);
+        const options = h('div', { class: 'render-options' });
+        const quality = row('view3d', '画质预设', presets, '四档预设均开启暂停节能。选择「自定义」可分别调整场景细节、渲染分辨率和帧率。');
+        quality.classList.add('render-quality');
+        quality.appendChild(options);
         function syncRenderChoices() {
           const current = S.get('renderPreset');
-          manualNote.hidden = current !== 'custom';
           for (const b of presets.children) {
             const on = current === b.dataset.preset;
             b.classList.toggle('on', on);
             b.setAttribute('aria-pressed', String(on));
           }
-          for (const b of manual.children) {
-            if (current !== 'custom') b.classList.remove('on');
-            b.setAttribute('aria-pressed', String(b.classList.contains('on')));
-          }
+          if (current !== 'custom') { options.replaceChildren(); return; }
+          const size = row('expand', '渲染分辨率', seg('resolution', [
+            ['50%', '50%'], ['67%', '67%'], ['80%', '80%'], ['native', '原生'],
+            ['auto', '自动'], ['1080p', '1080p'], ['1440p', '1440p'], ['4k', '4K']
+          ]), '原生为 100%，自动按负载调整。移动设备会限制像素总量。');
+          size.classList.add('render-size');
+          options.replaceChildren(
+            row('view3d', '场景细节', seg('gfx', Object.entries(details)), '自动：按画面负载调整细节。标准：减少远景细节和动画，优先流畅。高质量：保留更多细节，优先画面。'),
+            size,
+            row('clock', '游戏帧率', seg('gameFps', [[30, '30 FPS'], [60, '60 FPS'], [0, '不限']])),
+            row('clock', '菜单帧率', seg('menuFps', [[15, '15 FPS'], [30, '30 FPS'], [60, '60 FPS']])),
+            row('pause', '暂停节能', toggle('idlePause'), '暂停且画面静止时停止重绘，操作或内容变化时立即恢复。')
+          );
         }
         const spec = (label, value) => h('span', null, h('span', null, label), h('strong', null, value));
-        for (const [id, p] of Object.entries(S.renderPresets)) {
+        for (const [id, name] of Object.entries(presetNames)) {
+          const p = S.renderPresets[id];
           presets.appendChild(h('button', { type: 'button', 'data-preset': id, 'data-silent': '1', onclick: function () {
             if (S.get('renderPreset') === id) return;
             S.set('renderPreset', id); syncRenderChoices(); snd('soft');
-          } }, h('b', null, presetNames[id], ic('check', 18)),
-          spec('地图精度', Math.round(p.scale * 100) + '%'),
-          spec('游戏帧率', p.gameFps ? p.gameFps + ' FPS' : '不限'),
-          spec('菜单帧率', p.menuFps + ' FPS')));
+          } }, h('b', null, name, ic('check', 18)), p ? [
+            spec('细节', details[p.gfx]),
+            spec('地图精度', Math.round(p.scale * 100) + '%'),
+            spec('游戏帧率', p.gameFps ? p.gameFps + ' FPS' : '不限'),
+            spec('菜单帧率', p.menuFps + ' FPS')
+          ] : null));
         }
         syncRenderChoices();
-        const quality = row('view3d', '画质预设', presets, [manualNote, '选择地图精度和帧率上限。界面保持原生清晰度，暂停后按需重绘。']);
-        quality.classList.add('render-quality');
         return [group('显示')].concat(extra('display'), [
           row('label', '界面语言', seg('language', [['zh-CN', '简体中文'], ['zh-TW', '繁体中文'], ['en', 'English']]), '切换后立即生效，下次启动保留此选择'),
           quality,
@@ -3161,10 +3223,8 @@
           row('expand', '界面大小', seg('uiScale', [[0.9, '小'], [1, '标准'], [1.15, '大']])),
           row('eyeOff', '沉浸模式', toggle('immersive'), '城市中隐藏全部界面，只看画面' + (CM.Keys.hint('ui.hideUI') ? '（' + CM.Keys.hint('ui.hideUI') + ' 切换）' : '')),
           group('地图'),
-          row('view3d', '场景细节', seg('gfx', [['auto', '自动'], ['standard', '标准'], ['high', '高质量']]), '自动：按画面负载调整细节。标准：减少远景细节和动画，优先流畅。高质量：保留更多细节，优先画面。'),
           row('view3d', '渲染后端', seg('renderer', [['auto', '优先 WebGPU'], ['webgl', 'WebGL 2']]), 'WebGPU 绘制动态交通并合成画面，城市场景使用 WebGL 2。不支持时自动回退，可在渲染统计中查看。'),
-          row('expand', '渲染分辨率', manual, '手动选择分辨率会退出画质预设。自动档按负载调整，原生档跟随屏幕像素。移动设备会限制像素总量。'),
-          row('chart', '渲染统计', toggle('renderStats'), '在地图上显示实际分辨率、绘制帧率和帧间隔 P95。暂停且画面静止时会减少重绘。'),
+          row('chart', '渲染统计', seg('renderStats', [[false, '关闭'], [true, '简洁'], ['detail', '详细']]), '简洁显示地图分辨率和帧率，详细显示每秒各层绘制次数、GPU 提交和唤醒原因。'),
           row('label', '地图标注', seg('labels', [['all', '全部'], ['stations', '仅车站'], ['none', '关闭']])),
           row('car', '车辆与行人', toggle('agents'), '关闭后交通模拟照常进行，只是不显示运动的车辆和行人'),
           group('辅助功能'),
@@ -3560,6 +3620,7 @@
       this.checkpointDraft();
       this.scheduleAutosave(0);
     }
+    this.refreshSaveIndicator();
   };
   UI.prototype.checkpointDraft = function () {
     const g = this.g();
@@ -3596,13 +3657,14 @@
     if ((g.draft && g.draft.liveSnap) || g.pending || g.jumping) return force ? new Promise(function (res) { setTimeout(function () { res(self.doAutosave(true)); }, 200); }) : Promise.resolve({ ok: false, error: '正在结算' });
     if (this.saving) return force ? this.saving.then(function () { return self.isSaved() ? { ok: true } : self.doAutosave(true); }) : this.saving;
     this.save.state = 'saving';
+    this.refreshSaveIndicator();
     const ver = this.saveSeq = (this.saveSeq || 0) + 1;
     const snap = this.saveSnap(g);
     this.saving = CM.Save.save(g, 'auto', { background: !!background && !force }).then(function (r) {
       if (self.saveSeq === ver) self.saving = null;
       if (self.g() !== g) return r;
       if (r.ok) { if (self.saveSeq === ver) self.markSaved(g, r.savedAt, snap, r); }
-      else { self.save = Object.assign({}, self.save, { state: 'error', at: Date.now(), msg: r.error }); self.toast('自动保存失败：' + r.error, 'bad'); }
+      else { self.save = Object.assign({}, self.save, { state: 'error', at: Date.now(), msg: r.error }); self.refreshSaveIndicator(); self.toast('自动保存失败：' + r.error, 'bad'); }
       return r;
     });
     return this.saving;
@@ -3615,7 +3677,7 @@
     const pending = CM.Save.save(g, 'manual', { slotId: slotId, label: label || ('手动存档 ' + g.clock.y + '年' + g.clock.m + '月') }).then(function (r) {
       if (self.g() !== g) return r;
       if (r.ok) { self.markSaved(g, r.savedAt, snap, r); self.toast('已保存到本地（' + (r.size / 1024).toFixed(0) + ' KB）', 'good'); }
-      else { self.save = Object.assign({}, self.save, { state: 'error', at: Date.now(), msg: r.error }); self.toast('保存失败：' + r.error, 'bad'); }
+      else { self.save = Object.assign({}, self.save, { state: 'error', at: Date.now(), msg: r.error }); self.refreshSaveIndicator(); self.toast('保存失败：' + r.error, 'bad'); }
       self.rerenderPage();
       if (self.screenRefresh) self.screenRefresh();
       return r;

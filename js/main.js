@@ -143,8 +143,8 @@
     if (pendingDraft === null) g.draft = null;
     CM.Economy.bindGame(g);
     CM.game = g;
-    for (const event of ['draft', 'draftLive', 'network', 'prediction', 'trafficImpact', 'speed', 'jumpDone', 'month']) {
-      g.on(event, wakeMap);
+    for (const event of ['draft', 'draftLive', 'network', 'prediction', 'trafficImpact', 'speed', 'jump', 'jumpDone', 'month', 'tasksUpdated', 'finance', 'fleet', 'settlementRollback']) {
+      g.on(event, () => { if (CM.game === g) wakeMap(event); });
     }
     if (CM.Fleet) CM.Fleet.ensure(g, isNew);   // 车队（v2.5）：新局的既有线路与旧存档按当前运营所需建立车队，并接入模拟
     R.closeSceneError();
@@ -212,6 +212,7 @@
     const job = loading;
     if (!job) return;
     loading = null;
+    wakeMap('scene');
     clearTimeout(job.timer);
     if (CM.CarPool && CM.CarPool.onReq === job.resume) CM.CarPool.onReq = null;
     try { if (job.gen) job.gen.return(); }
@@ -234,6 +235,7 @@
       if (CM.CarPool && CM.CarPool.onReq === job.resume) CM.CarPool.onReq = null;
       if (job.releaseGeo) job.releaseGeo();
       loading = null;
+      wakeMap('scene');
     };
     const step = function () {
       if (loading !== job) return;
@@ -327,6 +329,7 @@
     ui.clearCelebrations(); ui.clearToasts(); ui._nav = null;
     if (CM.game && CM.game.model) CM.game.model.retired = true;   // 返回主菜单：放弃旧进度尚未发出的交通计算
     CM.game = null;
+    exitIdle();
     ui._todoCnt = null;
     ui._opsYm = ui._opsDaily = ui._revenueLegend = ui._bgLegend = ui._totCity = ui.voSeen = null;
     if (CM.Voices) CM.Voices.cache = null;
@@ -355,124 +358,207 @@
     workerReleaseTimer = setTimeout(releaseIdleWorkers, 500);
   };
 
-  let last = performance.now(), lastTimePaint = -1e9;
-  // 只计实际绘制的帧。换城、切档和标签页恢复到前台后重新取样。
-  let sampleStart = 0, previousPaint = 0;
-  const intervals = [];
-  function recordPaint(t) {
-    const canvas = R.v3?.shown ? R.v3.cv : R.flatMap || R.cv;
-    const stats = R.stats, width = canvas.width, height = canvas.height;
-    stats.backend = R.v3?.shown ? (R.p3 && R.v3.gpu?.ready && R.v3.gpu.frames ? 'WebGPU + WebGL 2' : 'WebGL 2') : '2D';
-    if (stats.idle || width !== stats.width || height !== stats.height || t - previousPaint > 2000) {
-      stats.idle = false;
-      sampleStart = previousPaint = t; intervals.length = 0;
-      stats.width = width; stats.height = height; stats.fps = stats.p95Ms = 0;
-      ui.updateRenderStats();
-      return;
-    }
-    intervals.push(t - previousPaint);
-    previousPaint = t;
-    const elapsed = t - sampleStart;
-    if (elapsed < 1000) return;
-    stats.fps = intervals.length * 1000 / elapsed;
-    intervals.sort((a, b) => a - b);
-    stats.p95Ms = intervals[Math.ceil(intervals.length * 0.95) - 1];
-    sampleStart = t; intervals.length = 0;
-    ui.updateRenderStats();
-  }
+  let last = performance.now(), lastTimePaint = -Infinity;
   const budget = CM.frameBudget = new CM.FrameBudget();
   const paintLimit = new CM.FrameLimiter();
+  const stats = R.stats, counts = stats.counts, intervals = [];
+  counts.raf = counts.hud = 0;
+  let sampleStart = 0, previousPaint = 0, baseline = null;
   let uiDt = 0, inputAt = 0, gestureAt = -Infinity, agentDt = 0;
-  function wakeMap() { inputAt = performance.now(); }
-  function resetFrameClock() {
-    budget.reset(); last = inputAt = performance.now();
-    paintLimit.reset(); lastTimePaint = -Infinity;
-    uiDt = agentDt = 0; gestureAt = -Infinity; R.lastFrameMs = null;
-    if (document.hidden && budget.touch && CM.game) {
-      R.dropThemeStash(); R.evict((R.cacheLimit?.() ?? CFG.perf.cacheMaxPx) * .5, R.frame);
-      CM.Analysis?.release?.(R);
+  let frameId = 0, idleTimer = 0, dirty = false, hoverOnly = false;
+  function sample(t, reset) {
+    // 仅在实际绘制或进入休眠时更新一次统计，不为刷新计数器启动定时绘制。
+    const elapsed = t - sampleStart;
+    if (!reset && elapsed < 1000) return;
+    stats.rates = {};
+    if (baseline && !reset) {
+      for (const k in counts) {
+        const rate = (counts[k] - baseline[k]) * 1000 / elapsed;
+        stats.rates[k] = rate < 1 ? Math.round(rate * 10) / 10 : Math.round(rate);
+      }
     }
+    stats.fps = stats.rates.map || 0;
+    intervals.sort((a, b) => a - b);
+    stats.p95Ms = intervals[Math.ceil(intervals.length * .95) - 1] || 0;
+    intervals.length = 0;
+    baseline = { ...counts };
+    sampleStart = t;
+    ui.updateRenderStats();
   }
-  document.addEventListener('visibilitychange',resetFrameClock);
-  window.addEventListener('pageshow', resetFrameClock);
-  CM.Settings.on(wakeMap);
-  for (const ev of ['pointermove', 'pointerdown', 'pointerup', 'pointercancel', 'click', 'wheel', 'keydown', 'keyup', 'resize']) window.addEventListener(ev, function (e) {
+  function recordPaint(t) {
+    const canvas = R.v3?.shown ? R.v3.cv : R.flatMap || R.cv;
+    const reset = !baseline || canvas.width !== stats.width || canvas.height !== stats.height;
+    stats.backend = R.v3?.shown ? (R.p3 && R.v3.gpu?.ready && R.v3.gpu.frames ? 'WebGPU + WebGL 2' : 'WebGL 2') : '2D';
+    stats.width = canvas.width; stats.height = canvas.height;
+    if (!reset) intervals.push(t - previousPaint);
+    previousPaint = t;
+    sample(t, reset);
+  }
+  function requestFrame() {
+    if (!frameId && !document.hidden && CM.game) frameId = requestAnimationFrame(frame);
+  }
+  function exitIdle() {
+    clearTimeout(idleTimer); idleTimer = 0;
+    if (!stats.idle) return;
+    stats.idle = false;
+    document.documentElement.classList.remove('cm-map-idle');
+    last = performance.now(); lastTimePaint = -Infinity;
+    paintLimit.reset(); baseline = null;
+    uiDt = agentDt = 0;
+  }
+  // 事件只登记一次重绘请求。等待限帧时保留请求，后续的完整绘制优先于悬停预览。
+  function wakeMap(reason) {
+    if (!CM.game) return;
+    if (stats.idle || !dirty) stats.lastWake = reason;
+    hoverOnly = reason === 'hover' && (!dirty || hoverOnly);
+    dirty = true;
     inputAt = performance.now();
-    if (ev === 'pointerdown' || ev === 'wheel' || ev === 'keydown' || (ev === 'pointermove' && e.buttons)) gestureAt = inputAt;
-    if (ev === 'pointerdown' || ev === 'keydown') ui.lastActionAt = inputAt;
-  }, { capture: true, passive: true });
-  const isStill = function (g, t) {
+    exitIdle();
+    requestFrame();
+  }
+  R.requestPaint = wakeMap;
+  function resetFrameClock() {
+    budget.reset(); last = performance.now();
+    paintLimit.reset(); lastTimePaint = -Infinity; baseline = null;
+    uiDt = agentDt = 0; gestureAt = -Infinity; R.lastFrameMs = null;
+    if (document.hidden) {
+      cancelAnimationFrame(frameId); frameId = 0;
+      clearTimeout(idleTimer); idleTimer = 0;
+      if (budget.touch && CM.game) {
+        R.dropThemeStash(); R.evict((R.cacheLimit?.() ?? CFG.perf.cacheMaxPx) * .5, R.frame);
+        CM.Analysis?.release?.(R);
+      }
+    } else wakeMap('visible');
+  }
+  document.addEventListener('visibilitychange', resetFrameClock);
+  window.addEventListener('pageshow', resetFrameClock);
+  CM.Settings.on(() => wakeMap('settings'));
+  for (const ev of ['pointermove','pointerdown','pointerup','pointercancel','lostpointercapture','click','dblclick','wheel','keydown','keyup','input','change','resize','orientationchange','blur']) {
+    window.addEventListener(ev, function (e) {
+      if (!CM.game) return;
+      const hover = ev === 'pointermove' && !e.buttons && !tools.ptr && !tools.pinch;
+      if (hover && e.target !== canvas && !tools.cursor && !tools.hover) return;
+      wakeMap(hover ? 'hover' : ev);
+      if (ev === 'pointerdown' || ev === 'wheel' || ev === 'keydown' || (ev === 'pointermove' && e.buttons)) gestureAt = inputAt;
+      if (ev === 'pointerdown' || ev === 'keydown') ui.lastActionAt = inputAt;
+    }, { capture: true, passive: true });
+  }
+  window.visualViewport?.addEventListener('resize', () => wakeMap('resize'));
+  document.fonts?.addEventListener?.('loadingdone', () => wakeMap('labels'));
+  // 返回仍需连续绘制的具体原因。后台交通求解、静止的草案、跟车和道路流图层本身不要求重绘。
+  function paintReason(g) {
+    if (g.jumping) return 'jump';
+    if (g.pending) return 'settlement';
+    if (g.speed > 0) return 'running';
+    if (!CM.Settings.renderProfile().idlePause) return 'disabled';
     const c = R.cam;
-    return g.speed === 0 && !g.jumping && !g.pending && !g.draft?.liveSnap && !tools.ptr && !tools.pinch && !tools.keys.size && !R.interacting
-      && t - inputAt > 600 && !waiting && !R.warmUntil && !R.overviewChanged && !R.stats.pendingVisible && !g.city.dirty.size
-      && !(R.layerFade > 0 && R.layerFade < 1)
-      && !c.fly && c.t === c.view && c.under === c.tu && Math.abs(c.tz - c.zoom) <= .001
-      && Math.abs(c.yaw - c.tyaw) <= .0001 && Math.abs(c.pitch - c.tpitch) <= .001
-      && !R.fx.length && !R.hl && !(R.p3 && R.v3?.modelsPending) && !R.overviewJob && !CM.Follow.active() && !CM.Tutorial.active();
-  };
+    if (tools.keys.size || tools.pinch || tools.ptr?.plat) return 'gesture';
+    if (c.fly || c.t !== c.view || c.under !== c.tu || Math.abs(c.tz - c.zoom) > .001 ||
+        Math.abs(c.yaw - c.tyaw) > .0001 || Math.abs(c.pitch - c.tpitch) > .001 || R.interacting) return 'camera';
+    if (R.overviewChanged || stats.pendingVisible || g.city.dirty.size || R.overviewJob) return 'tiles';
+    if (R.p3 && R.v3?.modelsPending) return 'models';
+    if (waiting || R.warmUntil) return 'scene';
+    if (R.layerFade !== (R.layer === 'none' ? 0 : 1) || R.labA !== (R.labelsOn ? 1 : 0) ||
+        R.mapLabA !== (R.mapLabelsOn === false ? 0 : 1)) return 'layer';
+    if (R.labelImage?.more) return 'labels';
+    if (R.fx.length || R.hl) return 'highlight';
+    return '';
+  }
+  function solving(g) {
+    return !g.settlementError && !g._settlementTrafficNeedsRebuild && (!g.model.settled || !!g.model.predJob);
+  }
+  // 休眠期间无需 rAF。只维护延迟预测、存档、缓存回收，以及未发送事件的后台变化。
+  function maintain() {
+    idleTimer = 0;
+    const g = CM.game;
+    if (!g || document.hidden || !stats.idle) return;
+    const now = performance.now();
+    try {
+      ui.maintainPaused(g, now);
+      g.model.trimIdle(now);
+    } catch (e) { console.error(e); }
+    if (!stats.idle) return;
+    const covered = CM.StationStudio?.active?.() || CM.NetMap?.isOpen();
+    const reason = covered ? '' : paintReason(g);
+    if (reason || solving(g)) return wakeMap(reason || 'traffic');
+    scheduleMaintenance(g);
+  }
+  function scheduleMaintenance(g) {
+    const d = g.draft;
+    const due = d && d.autoVer !== d.ver && ui.lastDraftChange && !tools.drag &&
+      (d.pred.state === 'idle' || d.pred.state === 'stale');
+    idleTimer = setTimeout(maintain, due ? Math.min(1000, Math.max(20, ui.lastDraftChange + 1201 - performance.now())) : 1000);
+  }
+  function sleepMap(g, t) {
+    // 一次性同步周期比休眠等待时间长的提示，避免计算已结束却仍显示“更新中”。
+    ui.updateBanner(); ui.renderDraftbar();
+    stats.idle = true;
+    stats.reason = '';
+    document.documentElement.classList.add('cm-map-idle');
+    sample(t, true);
+    scheduleMaintenance(g);
+  }
   function frame(t) {
-    requestAnimationFrame(frame);
+    frameId = 0;
+    const g = CM.game;
+    if (!g || document.hidden || loading || R.scenePaused || R.contextLost) return;
+    counts.raf++;
     const workStarted = performance.now();
     R.frameWorkStart = workStarted;
-    const dt = Math.min(0.1, Math.max(0, (t - last) / 1000));
+    const dt = Math.min(.1, Math.max(0, (t - last) / 1000));
     last = t;
-    // 新进度载入中（地图数据已切换到新城市）：暂停模拟与绘制，画面停在载入界面下的最后一帧
-    if (document.hidden || loading || R.scenePaused || R.contextLost) return;
-    const g = CM.game;
-    if (g && CM.StationStudio?.active?.()) {
-      // 设计器覆盖全屏，底图、手势和引导休眠。原有求解可继续，不推进游戏时钟。
+    if (CM.StationStudio?.active?.()) {
       budget.begin(t, gestureAt, false);
       try { g.update(0); } catch (e) { console.error(e); }
       agentDt = uiDt = 0;
+      if (!frameId && !solving(g) && t - inputAt >= 600) sleepMap(g, t);
+      else requestFrame();
       return;
     }
-    let simulated = 0;
-    if (g) {
-      budget.begin(t, gestureAt, !!(R.interacting || tools.ptr || tools.pinch || tools.keys?.size || R.cam.fly));
-      try { g.update(dt); } catch (e) { console.error(e); }
-      simulated = performance.now() - workStarted;
-      const parked = isStill(g,t);
-      agentDt += dt;
-      if (!parked || agentDt >= .08) {
-        try { CM.agents.update(parked ? Math.min(agentDt,.1) : dt, g, R); } catch (e) { console.error(e); }
-        agentDt = 0;
-      }
-      try { CM.Follow.tick(dt); } catch (e) { console.error(e); }
-      try { CM.Tutorial.tick(dt); } catch (e) { console.error(e); }
-      try { tools.tick(dt); } catch (e) { console.error(e); }
-    } else return;
-    // 推进或月结时降低地图重绘频率，状态和输入仍走正常的界面循环。
-    const overlay = CM.NetMap && CM.NetMap.isOpen();
+    budget.begin(t, gestureAt, !!(R.interacting || tools.ptr || tools.pinch || tools.keys.size || R.cam.fly));
+    const wasSettled = g.model.settled, daily = g.model.daily;
+    try { g.update(dt); } catch (e) { console.error(e); }
+    const simulated = performance.now() - workStarted;
+    if (!g.speed && ((!wasSettled && g.model.settled) || daily !== g.model.daily)) wakeMap('traffic');
+    agentDt += dt;
+    if (g.speed || dirty || R.interacting || agentDt >= .08) {
+      try { CM.agents.update(Math.min(agentDt,.1), g, R); } catch (e) { console.error(e); }
+      agentDt = 0;
+    }
+    try { CM.Follow.tick(dt); } catch (e) { console.error(e); }
+    try { CM.Tutorial.tick(dt); } catch (e) { console.error(e); }
+    try { tools.tick(dt); } catch (e) { console.error(e); }
+    // 跳月、结算和线路图保持原有绘制预算。限帧只影响画面，不影响游戏时间步。
+    const overlay = CM.NetMap?.isOpen();
     const paintInterval = g.jumping ? CFG.perf.jumpRenderMs : g.pending && !budget.active ? CFG.perf.settlementRenderMs : 0;
     const hold = overlay || (paintInterval && t - lastTimePaint < paintInterval);
-    // 仅限制绘制。时钟、求解和输入按原时间步运行，相机与特效使用两次绘制的真实间隔。
-    const still = !hold && isStill(g, t);
-    const idle = still && !ui.roadFlow?.animate;
-    const fps = still ? 30 : CM.Settings.renderProfile()?.gameFps;
-    const paint = !hold && !idle && paintLimit.due(t, fps);
-    if (idle && !R.stats.idle) {
-      R.stats.idle = true;
-      R.stats.fps = R.stats.p95Ms = 0;
-      ui.updateRenderStats();
-    }
+    const reason = paintReason(g);
+    stats.reason = reason || (dirty ? stats.lastWake : solving(g) ? 'traffic' : 'waiting');
+    const paint = !hold && (reason || dirty) && paintLimit.due(t, CM.Settings.renderProfile().gameFps);
     if (paint) {
-      const elapsed = R.stats.idle || !Number.isFinite(lastTimePaint) ? dt : Math.min(.1, (t - lastTimePaint) / 1000);
+      const elapsed = !Number.isFinite(lastTimePaint) ? dt : Math.min(.1, (t - lastTimePaint) / 1000);
+      // 静止后的纯悬停只更新上层画布，保留已经显示的 WebGL/WebGPU 底图。
+      const reuse = hoverOnly && !reason && !CM.Follow.active() && !tools.drag && !g.draft?.liveSnap;
       lastTimePaint = t;
-      try { R.render(elapsed, ui, dt); if (!R.scenePaused && !R.contextLost) recordPaint(t); }
+      dirty = hoverOnly = false;
+      try { R.render(elapsed, ui, dt, reuse); if (!R.scenePaused && !R.contextLost) recordPaint(t); }
       catch (e) { if (R.is3D()) R.fail3D(e); else R.suspendScene(e); }
     }
-    // 界面与环境音是低优先级任务：镜头移动时约 20 次/秒，其余时间每帧（dt 累计，不丢时间）
     uiDt += dt;
-    if (uiDt >= (still ? .08 : R.interacting ? .05 : 0)) {
+    const uiInterval = R.interacting ? .05 : (!paint && !g.speed && !g.pending && !g.jumping ? .08 : 0);
+    if (uiDt >= uiInterval) {
       try { CM.Soundscape.tick(uiDt); } catch (e) { console.error(e); }
       try { ui.tick(uiDt); } catch (e) { console.error(e); }
       uiDt = 0;
     }
     if (paint) {
       const ms = performance.now() - workStarted;
-      if (!still && !g.pending && !g.jumping) budget.finish(ms, simulated);
+      if (!g.pending && !g.jumping) budget.finish(ms, simulated);
       R.noteFrameTime(ms);
     }
+    const quiet = overlay ? !g.speed && !g.jumping && !g.pending : !reason && !dirty;
+    if (quiet && !solving(g) && !CM.Tutorial.active() && t - inputAt >= 600 && !frameId) sleepMap(g,t);
+    else requestFrame();
   }
   // 月结可能跨多帧。阻止修改存档状态的界面操作插入尚未提交的账目。
   for (const ev of ['click', 'input', 'change', 'submit', 'keydown']) {
@@ -504,7 +590,6 @@
 
   R.resize();
   R.cam.zoom = R.cam.tz = 17; R.cam.view = 1; R.cam.t = 1;
-  requestAnimationFrame(frame);
   showMenuBg(true);
   const startMenu = function () {
     ui.showStart();

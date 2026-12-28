@@ -430,7 +430,7 @@ table.tbl th:first-child, table.tbl td:first-child { text-align: left; }
 /* ---------- 全屏界面 ---------- */
 #screen { position: fixed; inset: 0; z-index: 50; display: grid; place-items: center; background: rgba(30, 52, 84, 0.16); backdrop-filter: blur(6px); -webkit-backdrop-filter: blur(6px); transition: opacity .35s var(--ease); }
 :root[data-theme="dark"] #screen { background: rgba(4, 8, 16, 0.45); }
-#screen.hidden { opacity: 0; pointer-events: none; }
+#screen.hidden { opacity: 0; pointer-events: none; visibility: hidden; transition: opacity .35s var(--ease), visibility .35s; }
 /* 从游戏回到主菜单（v2.3）：界面层整体淡入，标题与菜单不逐个重新弹出（不闪） */
 #screen.calm .start-wrap > *, #screen.calm .start-menu > *, #screen.calm .start-learn { animation: none !important; }
 #busyBlock { position: fixed; inset: 0; z-index: 70; display: none; cursor: progress; }
@@ -553,7 +553,7 @@ table.tbl th:first-child, table.tbl td:first-child { text-align: left; }
 
 /* ---------- 统计面板 ---------- */
 #stats { position: fixed; inset: 0; z-index: 30; display: grid; place-items: center; background: rgba(8, 14, 26, 0.38); backdrop-filter: blur(6px); transition: opacity .3s var(--ease); }
-#stats.hidden { opacity: 0; pointer-events: none; }
+#stats.hidden { opacity: 0; pointer-events: none; visibility: hidden; transition: opacity .3s var(--ease), visibility .3s; }
 .stats-win { width: min(1180px, calc(100vw - 32px)); height: min(820px, calc(100vh - 40px)); display: flex; flex-direction: column; background: var(--bg); border-radius: 24px; box-shadow: 0 30px 80px rgba(0, 0, 0, 0.35); overflow: hidden; border: 1px solid var(--line); animation: cardIn .4s var(--spring); }
 .stats-head { display: flex; align-items: center; gap: 12px; padding: 14px 16px 12px 18px; background: var(--surface-solid); border-bottom: 1px solid var(--line); }
 .stats-head h2 { margin: 0; font-size: 18px; }
@@ -1826,12 +1826,16 @@ td .tag { margin-left: 4px; padding: 0 6px; font-size: 10px; }
 .card.settings.tabbed .set-group { margin: 18px 0 2px; padding: 0 2px; }
 .card.settings.tabbed .set-group:first-child { margin-top: 2px; }
 .card.settings.tabbed .set-row { padding: 12px 2px; }
-.card.settings .set-row.render-quality { display:grid; grid-template-columns:34px minmax(0,1fr); container-type:inline-size; }
-.set-row.render-quality > .set-ico { grid-row:1; }
-.render-manual { color:var(--accent); margin-right:.25em; }
+.card.settings .set-row:is(.render-quality,.render-size) { display:grid; grid-template-columns:34px minmax(0,1fr); container-type:inline-size; }
+.set-row:is(.render-quality,.render-size) > .set-ico { grid-row:1; }
+.render-options { grid-column:1 / -1; min-width:0; }
+.render-options:empty { display:none; }
+.card.settings .render-size > .seg-ctl { grid-column:1 / -1; display:grid; grid-template-columns:repeat(4,minmax(0,1fr)); }
+.card.settings .render-size > .seg-ctl button { padding-inline:3px; justify-content:center; min-width:0; min-height:34px; font-size:12px; }
 .render-presets { grid-column:1 / -1; display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:8px; }
-@container (min-width: 528px) {
+@container (min-width: 552px) {
   .render-presets { grid-template-columns:repeat(4,minmax(0,1fr)); }
+  .card.settings .render-size > .seg-ctl { grid-template-columns:repeat(8,minmax(0,1fr)); }
 }
 .render-presets button {
   display:grid; gap:4px; padding:10px; font-size:12px; line-height:1.35; font-variant-numeric:tabular-nums;
@@ -1839,6 +1843,8 @@ td .tag { margin-left: 4px; padding: 0 6px; font-size: 10px; }
 }
 .render-presets button > :is(b,span) { display:flex; justify-content:space-between; align-items:center; gap:4px; }
 .render-presets button > b { margin-bottom:2px; font-size:14px; }
+.render-presets [data-preset="custom"] { grid-column:1 / -1; min-height:48px; }
+.render-presets [data-preset="custom"] > b { margin:0; }
 .render-presets button > span > span { color:var(--muted); }
 .render-presets strong { font-weight:600; }
 .render-presets .ico { padding:1px; border:1px solid var(--line-strong); border-radius:50%; color:transparent; }
@@ -2567,6 +2573,14 @@ html.vt-theme *, html.vt-theme *::before, html.vt-theme *::after { transition: n
 #scaleBar .sb-b { display: block; height: 5px; min-width: 20px; border: 1.5px solid currentColor; border-top: 0; box-shadow: 0 1px 2px color-mix(in srgb, var(--surface-solid) 70%, transparent); transition: width .12s linear; }
 #scaleBar .sb-g { font-size: 10.5px; font-weight: 500; color: var(--muted); white-space: nowrap; }
 #renderMeter { grid-row: 1; font-variant-numeric: tabular-nums; white-space: pre-line; line-height: 1.35; }
+#renderMeter.detailed {
+  width: max-content; max-width: min(250px, 55vw); padding: 8px 10px; margin-bottom: 4px;
+  color: var(--text); background: var(--surface-solid); border: 1px solid var(--line);
+  border-radius: 10px; line-height: 1.5; text-shadow: none; box-shadow: var(--shadow-sm);
+}
+@media (max-width: 760px), (max-height: 520px) {
+  #renderMeter.detailed { font-size: 10px; padding: 5px 7px; line-height: 1.35; }
+}
 #renderMeter:empty, #scaleBar.sb-off > :not(#renderMeter) { display: none; }
 .card.settings .seg-ctl[data-setting="resolution"] { flex-wrap: wrap; max-width: 100%; }
 .card.settings .seg-ctl[data-setting="resolution"] > button { flex: 1 1 auto; white-space: nowrap; }
@@ -2748,8 +2762,8 @@ html.vt-theme *, html.vt-theme *::before, html.vt-theme *::after { transition: n
 #screen.scr-in-back .ms2-stage { animation: msStage .5s var(--ease) both; }
 #screen.scr-in-back .start-wrap > *, #screen.scr-in-back .start-menu > * { animation-name: slideInL; }
 /* 载入背景：所选城市的地图画面铺满全屏（自选择地图放大而来），载入卡片浮在其上 */
-#stagebg { position: absolute; inset: 0; z-index: -1; pointer-events: none; opacity: 0; transition: opacity .5s var(--ease); overflow: hidden; }
-#stagebg.on { opacity: 1; }
+#stagebg { position: absolute; inset: 0; z-index: -1; pointer-events: none; opacity: 0; visibility: hidden; transition: opacity .5s var(--ease), visibility .5s; overflow: hidden; }
+#stagebg.on { opacity: 1; visibility: visible; }
 #stagebg.on.zoom { transition: none; }
 #stagebg .sb-frame { position: absolute; inset: 0; transform-origin: 0 0; overflow: hidden; transition: transform .55s cubic-bezier(.2, .8, .2, 1), clip-path .55s cubic-bezier(.2, .8, .2, 1); }
 #stagebg img { position: absolute; inset: -3%; width: 106%; height: 106%; object-fit: cover; filter: blur(3px) saturate(1.08); animation: kenburns 30s ease-in-out infinite alternate; }
@@ -4517,7 +4531,22 @@ input[type=range][disabled]::-webkit-slider-thumb { transform: none; box-shadow:
 
 .legend .lg-lines { margin: 6px 0 2px; max-height: min(176px, 30dvh); overflow: auto; }
 #menubg .mbg-cam { animation-play-state: var(--cm-menu-motion, running); }
-#menubg.off .mbg-cam { animation-play-state: paused; }
+#menubg.off .mbg-cam { animation-play-state: paused; will-change: auto; }
+
+/* 关闭界面会保留原节点。停下不可见的循环，仍让外层完成淡出。 */
+#stagebg:not(.on) img,
+#screen.hidden :is(.jp-train, .brief-hero img, .ms2-poster img, .loading img, .keycap.listening),
+#stats.hidden .tr-car,
+:is(#screen.hidden, #stats.hidden, #rightPanel.closed) :is(.spinner, .sk-metro, .tr-a-run, .tr-a-rise, .tr-a-fall, .tr-a-sway, .tr-a-pulse) {
+  animation-play-state: paused !important;
+}
+
+/* 保留暂停图标和草案提示的清晰静态外观，倒计时、通知和保存提示独立运行。 */
+.pausechip.hidden .ico,
+:root.cm-map-idle .pausechip .ico,
+:root.cm-map-idle #draftbar :is(.pulse, .cfbadge),
+:root.cm-map-idle #followCard .fp-st.next .fp-dot { animation: none; }
+:root.cm-map-idle :is(.coach-target, #coachTip, #coachRing) { animation-play-state: paused; }
 .vnode-toggle { align-self: end; white-space: nowrap; }
 @media (max-width: 760px) {
   #menubg .mbg-cam { left: 37%; }

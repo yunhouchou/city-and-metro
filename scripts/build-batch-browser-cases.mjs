@@ -86,7 +86,7 @@ export async function checkBuildBatch({evaluate:E,send,until,screenshot}) {
   const silent=async()=>assert.ok(await E("!CM.Settings.get('autosave') && !CM.Settings.get('sound') && !CM.Sound.enabled && CM.Sound.ctx() === null"));
   const settle=async()=>{
     const frame=await E('CM.R.frame');
-    await until('CM.R.frame>='+ (frame+2) +' && !CM.R.cam.fly && !CM.ui.blocking()',30000);
+    await until('(CM.R.stats.idle || CM.R.frame>='+ (frame+2) +') && !CM.R.cam.fly && !CM.ui.blocking()',30000);
   };
   // Send in order without waiting on the (potentially slow) software renderer between events.
   const touch=pt=>Promise.all([

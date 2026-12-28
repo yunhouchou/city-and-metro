@@ -29,7 +29,7 @@ export async function checkRender({evaluate:E,send,until,delay,screenshot}) {
     ]));
     await screenshot(name);
     const selected=await current();
-    assert.deepEqual(cards,['eco','balanced','hd','ultra'].map(id=>[id,String(selected===id),true,true]));
+    assert.deepEqual(cards,['eco','balanced','hd','ultra','custom'].map(id=>[id,String(selected===id),true,true]));
   };
   assert.equal(await current(),'balanced');
   await until('!document.getElementById("boot")',20000);
@@ -53,9 +53,21 @@ export async function checkRender({evaluate:E,send,until,delay,screenshot}) {
   await size(1024,768);
   await E('CM.ui.showSettings("display");true');
   await checkCards('tablet');
-  await tap('[data-setting=resolution] button:nth-child(3)');
+  assert.equal(await E('document.querySelector("[data-setting=resolution]")===null'),true);
+  await tap('[data-preset=custom]');
   assert.equal(await current(),'custom');
-  assert.equal(await E('document.querySelectorAll(".render-presets button.on").length'),0);
+  assert.deepEqual(await E('CM.Settings.renderProfile()'),{scale:.5,gfx:'standard',gameFps:30,menuFps:15,idlePause:true});
+  await tap('[data-setting=resolution] button:nth-child(6)');
+  assert.equal(await E("CM.Settings.get('resolution')"),'1080p');
+  assert.equal(await E('CM.Settings.renderProfile().gameFps'),30);
+  await tap('[data-setting=gfx] button:nth-child(3)');
+  await tap('[data-setting=gameFps] button:nth-child(2)');
+  await tap('[data-setting=menuFps] button:nth-child(3)');
+  await screenshot('custom');
+  await tap('[data-setting=idlePause]');
+  assert.deepEqual(await E('CM.Settings.renderProfile()'),{scale:null,gfx:'high',gameFps:60,menuFps:60,idlePause:false});
+  await tap('[data-setting=renderStats] button:nth-child(3)');
+  assert.equal(await E("CM.Settings.get('renderStats')"),'detail');
   await tap('[data-preset=hd]');
   assert.equal(await current(),'hd');
   assert.equal(await E('document.querySelectorAll("[data-setting=resolution] button.on").length'),0);
@@ -65,7 +77,8 @@ export async function checkRender({evaluate:E,send,until,delay,screenshot}) {
   await E('CM.Settings.set("language","zh-CN");true');
   await send('Emulation.setEmulatedMedia',{features:[{name:'prefers-reduced-motion',value:'reduce'}]});
   await until('CM.Settings.reducedMotion() && !document.querySelector(".mbg-cam").getAnimations().length',5000);
-  await delay(350);
+  // Wait for the media-query change event and its final static menu draw, even on a slow GPU.
+  await run(()=>new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(()=>resolve(true)))));
   assert.equal(await run(async()=>{
     const ctx=document.querySelector('.mbg-fx').getContext('2d'),clear=ctx.clearRect;
     let frames=0;
@@ -79,9 +92,13 @@ export async function checkRender({evaluate:E,send,until,delay,screenshot}) {
   await until('!!window.CM?.ui && !!document.querySelector(".start-menu") && !document.getElementById("boot")',30000);
   assert.equal(await current(),'hd');
   console.log('PASS menu, responsive presets, manual override and reload');
+  assert.equal(await E("CM.Settings.get('renderStats')"),'detail');
+  await E("CM.Settings.set('renderPreset','custom');true");
+  assert.deepEqual(await E('CM.Settings.renderProfile()'),{scale:null,gfx:'high',gameFps:60,menuFps:60,idlePause:false});
+  await E("CM.Settings.set('renderPreset','hd');true");
   const dpr=gpu?1:2;
   await size(900,600,dpr);
-  await E("CM.Settings.set('autosave',false); CM.Settings.set('renderStats',true); CM.newGame({map:'tutorial',mode:'challenge',seed:20000101});true");
+  await E("CM.Settings.set('autosave',false); CM.newGame({map:'tutorial',mode:'challenge',seed:20000101});true");
   await until('!!CM.game && !CM.isLoading() && CM.game.model.trafficReady()',90000);
   await E('CM.Tutorial.detach();CM.ui.closeScreen();CM.ui.closePanel(true);CM.game.setSpeed(0);CM.ui.clearToasts();CM.ui.clearCelebrations();true');
   const set=async(id,w,h)=>{
@@ -95,8 +112,10 @@ export async function checkRender({evaluate:E,send,until,delay,screenshot}) {
     console.log('PASS',id,w*dpr,h*dpr,'native overlay and picking');
   };
   await set('eco',450,300);
+  assert.equal(await E('CM.R.detail.tier'),1);
   await set('balanced',600,400);
   await set('hd',720,480);
+  assert.equal(await E('CM.R.detail.tier'),0);
   await set('ultra',900,600);
   if(gpu){
     await E("CM.Settings.set('mapView','3d');true");
@@ -104,6 +123,15 @@ export async function checkRender({evaluate:E,send,until,delay,screenshot}) {
     await set('balanced',600,400);
     await rest();
     await screenshot('3d');
+    const snapshot=await E('CM.R.stats.counts');
+    assert.ok(snapshot.scene>0 && snapshot.gl>0);
+    if (process.env.CM_SOFT_WEBGPU) assert.ok(snapshot.gpu>0,'Expected at least one software WebGPU submission');
+    console.log('3D counts',JSON.stringify(snapshot));
+    await send('Input.dispatchMouseEvent',{type:'mouseMoved',x:423,y:333});
+    await until('CM.R.stats.counts.overlay>'+snapshot.overlay,5000);
+    await rest();
+    assert.deepEqual(await E('[CM.R.stats.counts.scene,CM.R.stats.counts.gl,CM.R.stats.counts.gpu]'),[snapshot.scene,snapshot.gl,snapshot.gpu]);
+    console.log('PASS hover redraw without GL or GPU resubmission');
     await E("CM.Settings.set('mapView','2d');true");
     await until('!CM.R.is3D()',30000);
   }
@@ -119,13 +147,29 @@ export async function checkRender({evaluate:E,send,until,delay,screenshot}) {
       }));
       throw e;
     });
-    const n=await E('CM.R.frame');
+    const n=await E('CM.R.frame'),start=await E('CM.R.stats.counts');
     await delay(700);
     assert.equal(await E('CM.R.frame'),n);
+    assert.deepEqual(await E('CM.R.stats.counts'),start);
+    assert.equal(await E('document.documentElement.classList.contains("cm-map-idle") && document.querySelector("#renderMeter").innerText.includes("0 FPS")'),true);
     return n;
   }
   const frame=await rest();
   await screenshot('idle');
+  await E("CM.Settings.set('labels','none');true");
+  await until('CM.R.stats.idle && CM.R.labA===0 && CM.R.mapLabA===0',10000);
+  await E("CM.Settings.set('labels','all');true");
+  await until('CM.R.stats.idle && CM.R.labA===1 && CM.R.mapLabA===1',10000);
+  await E("CM.ui.setLayer('pop');true");
+  await until('CM.R.stats.idle && CM.R.layerFade===1',10000);
+  await E("CM.ui.setLayer('none');true");
+  await until('CM.R.stats.idle && CM.R.layerFade===0',10000);
+  await E('CM.ui.openNetMap();true');
+  await until('CM.NetMap.isOpen() && CM.R.stats.idle',10000);
+  const behind=await E('CM.R.frame');
+  await E('CM.NetMap.close();true');
+  await until('!CM.NetMap.isOpen() && CM.R.frame>'+behind+' && CM.R.stats.idle',10000);
+  console.log('PASS labels and layer changes from sleep');
   const z=await E('CM.R.cam.zoom');
   await send('Input.dispatchMouseEvent',{type:'mouseWheel',x:460,y:320,deltaY:-150,deltaX:0});
   await until('CM.R.frame>'+frame+' && CM.R.cam.zoom!=='+z,5000);
@@ -139,6 +183,12 @@ export async function checkRender({evaluate:E,send,until,delay,screenshot}) {
   await rest();
   await set('balanced',600,400);
   console.log('PASS static draft, paused idle, zoom, touch pan and preset wake-up');
+  await E("CM.Settings.set('resolution','67%'); CM.Settings.set('idlePause',false);true");
+  await delay(1100);
+  const active=await E('CM.R.frame');
+  await until('CM.R.frame>'+active,5000);
+  await E("CM.Settings.set('idlePause',true);true");
+  await rest();
   await E('CM.Settings.set("renderPreset","eco");CM.ui.setSpeed(1);true');
   const playing=await run(async()=>{
     const n=CM.R.frame,minute=CM.game.clock.minute,t=performance.now();

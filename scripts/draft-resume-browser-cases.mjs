@@ -91,7 +91,7 @@ export async function checkDraftResume({evaluate:E,send,until,delay,screenshot})
     // Let restored drafts finish saving and the toolbar finish positioning before the next touch.
     await until('CM.ui.isSaved() && !CM.ui.saving',15000);
     const frame=await E('CM.R.frame');
-    await until('CM.R.frame>='+ (frame+2) +' && !CM.ui.blocking()',15000);
+    await until('(CM.R.stats.idle || CM.R.frame>='+ (frame+2) +') && !CM.ui.blocking()',15000);
   };
 
   assert.deepEqual(await E('CM.Save.list()'),[],'Expected a fresh test profile');
@@ -106,6 +106,8 @@ export async function checkDraftResume({evaluate:E,send,until,delay,screenshot})
   await until('CM.ui.isSaved() && !CM.ui.saving',15000);
   const initial=await run(snapshot);
   assert.equal(initial.draft,null);
+  await E('CM.Tutorial.detach();true');
+  await until('CM.R.stats.idle',20000);
   const line=await run(drawLine);
   const plan=await run(snapshot);
   assert.equal(plan.draft.segments.length,2);
@@ -114,7 +116,9 @@ export async function checkDraftResume({evaluate:E,send,until,delay,screenshot})
   assert.equal(plan.funds,initial.funds);
   await until('CM.ui.isSaved() && !CM.ui.saving',15000);
   assert.equal(await storedName(line),'河西线');
-  console.log('PASS ordinary draft edit autosaves while paused');
+  await until('CM.game.draft.pred.state==="done" && CM.R.stats.idle',45000);
+  assert.equal(await E('CM.ui.hbtns.menu.classList.contains("saving-dot")'),false);
+  console.log('PASS draft edit after idle, autosave, traffic prediction and return to idle');
 
   await tap('#hudTop .actions > button:last-child');
   await tap('.dropdown > .dd-head ~ button:last-child');

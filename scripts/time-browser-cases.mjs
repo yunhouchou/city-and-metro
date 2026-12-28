@@ -72,6 +72,11 @@ export async function checkTime({evaluate:E,send,until,delay,screenshot}) {
   await tap('#hudTop .pz');
   assert.equal(await rate(),0);
   await advance(1,0,()=>tap('#hudTop [data-act="jumpMonth"]'));
+  await until('CM.R.stats.idle && !CM.ui._jp',20000);
+  const parked=await E('CM.R.stats.counts');
+  await delay(800);
+  assert.deepEqual(await E('CM.R.stats.counts'),parked);
+  console.log('PASS jump card disposed and paused map stopped');
   await tap('#hudTop .pz');
   assert.equal(await rate(),16);
   await run(()=>CM.ui.clearToasts());

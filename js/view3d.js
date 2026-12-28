@@ -173,6 +173,7 @@
         if (R.lostCanvas !== cv) return;
         R.lostCanvas = null;
         R.v3 = View3D.create(R, cv);
+        R.requestPaint?.('backend');
         if (!R.v3) { cv.remove(); return; }
         if (R.game && !R.scenePaused && CM.Settings.get('mapView') === '3d') {
           CM.ui.applyMapView();
@@ -296,6 +297,14 @@
     } else render();
     if (!this.variantsWarm && this.frameNo > 90) this.warmVariants();
     const inf = this.r.info;
+    // autoReset 关闭，包含阴影、地下补绘、WebGPU 深度打包和回退重绘的所有 GL 调用。
+    const counts = R.stats?.counts;
+    if (counts) {
+      counts.scene++;
+      counts.gl += inf.render.calls;
+      if (this.gBld.visible) counts.buildings++;
+      if (this.actors?.group?.visible) counts.actors++;
+    }
     this.stats.tris = inf.render.triangles + (gpu?.ready ? gpu.triangles : 0); this.stats.calls = inf.render.calls + (gpu?.ready ? gpu.calls : 0); this.stats.tiles = this.tiles.size; this.stats.chunks = this.chunks.size; this.stats.models = this.models.size;
     this.stats.geometries = inf.memory.geometries; this.stats.textures = inf.memory.textures;
   };
@@ -455,6 +464,10 @@
     this.ggl.sync(R, alpha);
     const left = this.ggl.syncFootprints(R, fp, view);
     this.r.render(this.scene2, c2);
+    if (R.stats?.counts) {
+      R.stats.counts.gl += this.r.info.render.calls;
+      if (fp) R.stats.counts.buildings++;
+    }
     return left;
   };
   View3D.prototype.show = function (on) {
@@ -809,8 +822,9 @@
     // 建模节奏（v2.4 返回主菜单卡顿）：画面在动时每帧最多新建 1 个（复杂地标一个就要 8–16 ms），
     // 旧画面快照遮挡期间（R.warm）可多建几个；画面内还没建好的个数记入 modelsPending，转场等它们建完再揭开
     const warm = !!(R.warmUntil && performance.now() < R.warmUntil);
-    const maxB = warm && !R.interacting ? 4 : 1;
-    const deadline = performance.now() + R.core.allowance(20, 0);
+    const paused = !R.game.speed && !R.game.pending && !R.game.jumping && !R.interacting && !CM.frameBudget?.active;
+    const maxB = (warm && !R.interacting) || paused ? 4 : 1;
+    const deadline = performance.now() + R.core.allowance(20, paused ? 4 : 0);
     let built = 0, pending = 0;
     for (const it of items) {
       const sphere = this.sphere || (this.sphere = new THREE.Sphere());

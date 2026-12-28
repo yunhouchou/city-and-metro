@@ -3,13 +3,22 @@
 (function (CM) {
   const KEY = 'cm1.settings';
   // 按宽高分别缩放地图。均衡用精确的 2/3，让 3840 × 2160 对应 2560 × 1440。
+  const scales = { '50%': 0.5, '67%': 2 / 3, '80%': 0.8, native: 1 };
   const renderPresets = {
-    eco:      { scale: 0.5,   gameFps: 30, menuFps: 15 },
-    balanced: { scale: 2 / 3, gameFps: 60, menuFps: 30 },
-    hd:       { scale: 0.8,   gameFps: 60, menuFps: 30 },
-    ultra:    { scale: 1,     gameFps: 0,  menuFps: 60 }
+    eco:      { scale: scales['50%'], gameFps: 30, menuFps: 15, gfx: 'standard', idlePause: true },
+    balanced: { scale: scales['67%'], gameFps: 60, menuFps: 30, gfx: 'auto',     idlePause: true },
+    hd:       { scale: scales['80%'], gameFps: 60, menuFps: 30, gfx: 'high',     idlePause: true },
+    ultra:    { scale: scales.native, gameFps: 0,  menuFps: 60, gfx: 'high',     idlePause: true }
   };
   const preset = v => typeof v === 'string' && (v === 'custom' || Object.prototype.hasOwnProperty.call(renderPresets, v)) ? v : 'balanced';
+  const customFields = {
+    resolution: v => ['auto', ...Object.keys(scales), '1080p', '1440p', '4k'].includes(v) ? v : 'auto',
+    gfx: v => ['auto', 'standard', 'high'].includes(v) ? v : 'auto',
+    gameFps: v => [30, 60, 0].includes(v) ? v : 60,
+    menuFps: v => [15, 30, 60].includes(v) ? v : 30,
+    idlePause: v => v !== false
+  };
+  const statsMode = v => v === 'detail' ? v : v === true;
   const DEF = {
     mapView: '3d',    // 本机地图视角，独立于进度与地下视图
     language: 'zh-CN',    // 仅切换显示语言，不改地图、模拟与存档中的原文
@@ -22,6 +31,7 @@
     colorBlind: false,    // 色盲辅助配色及非颜色识别提示，只影响显示
     agents: true,         // 车辆、行人与列车动画
     gfx: 'auto', renderer: 'auto', renderPreset: 'balanced', resolution: 'auto', renderStats: false,
+    gameFps: 60, menuFps: 30, idlePause: true, customReady: false,
     sound: true, volume: 0.6,   // 总开关与总音量
     trainVol: 0.7, ambVol: 0.6, // 列车音效、城市环境音（v2.0）
     autosave: true,
@@ -50,14 +60,20 @@
       const so = JSON.parse(localStorage.getItem('cm1.sound') || 'null'); if (so) { cur.sound = so.enabled !== false; if (isFinite(so.volume)) cur.volume = so.volume; }
     }
   } catch (e) { /* 存储不可用时使用默认值 */ }
-  const resolution = v => ['auto', 'native', '1080p', '1440p', '4k'].includes(v) ? v : 'auto';
-  cur.resolution = resolution(cur.resolution);
+  for (const [k, validate] of Object.entries(customFields)) cur[k] = validate(cur[k]);
   cur.renderPreset = preset(cur.renderPreset);
+  cur.customReady = cur.customReady === true || cur.renderPreset === 'custom' || cur.resolution !== 'auto';
+  // 预设和自定义各自独立保存。渲染时复用当前配置，不在每帧组装新对象。
+  function currentProfile() {
+    if (cur.renderPreset !== 'custom') return renderPresets[cur.renderPreset];
+    const { resolution, gameFps, menuFps, gfx, idlePause } = cur;
+    return { scale: scales[resolution] ?? null, gameFps, menuFps, gfx, idlePause };
+  }
+  let profile = currentProfile();
   if (cur.mapView !== '2d') cur.mapView = '3d';
   if (cur.renderer !== 'webgl') cur.renderer = 'auto';
-  cur.renderStats = cur.renderStats === true;
+  cur.renderStats = statsMode(cur.renderStats);
   cur.colorBlind = cur.colorBlind === true;
-  if (!['auto','standard','high'].includes(cur.gfx)) cur.gfx='auto';
   cur.immersive = cur.immersive === true;
   if (!['km', 'deg'].includes(cur.gridUnit)) cur.gridUnit = 'km';
   if (!['zh-CN', 'zh-TW', 'en'].includes(cur.language)) cur.language = 'zh-CN';
@@ -75,7 +91,7 @@
   const Settings = {
     DEF: DEF,
     renderPresets,
-    renderProfile: () => renderPresets[cur.renderPreset] || null,
+    renderProfile: () => profile,
     get: function (k) { return cur[k]; },
     // 手机采用更紧凑的基准；设置中保存的大小偏好不改写，几何定位共用实际缩放值。
     scale: function () { const value = Number(cur.uiScale), base = Number.isFinite(value) && value > 0 ? value : 1; return mqCompact && mqCompact.matches ? Math.max(0.75, base * 0.8) : base; },
@@ -83,22 +99,35 @@
     set: function (k, v) {
       if (k === 'language' && !['zh-CN', 'zh-TW', 'en'].includes(v)) v = 'zh-CN';
       if (k === 'renderPreset') v = preset(v);
-      if (k === 'resolution') v = resolution(v);
+      if (k === 'renderStats') v = statsMode(v);
+      const field = Object.prototype.hasOwnProperty.call(customFields, k);
+      if (field) v = customFields[k](v);
       if (k === 'mapView' && v !== '2d') v = '3d';
       if (k === 'renderer' && v !== 'webgl') v = 'auto';
-      if (k === 'colorBlind' || k === 'immersive' || k === 'renderStats') v = v === true;
+      if (k === 'colorBlind' || k === 'immersive') v = v === true;
       if (k === 'recentColors') v = recent(v);
       if (k === 'detail') v = v === 'simple' ? 'simple' : 'pro';
-      const manual = k === 'resolution' && cur.renderPreset !== 'custom';
+      const manual = field && cur.renderPreset !== 'custom';
       if (!manual && cur[k] === v) return;
+      // 第一次展开自定义时继承当前档，兼容旧版已选的场景细节。
+      if (!cur.customReady && (manual || (k === 'renderPreset' && v === 'custom'))) {
+        cur.resolution = Object.keys(scales).find(key => scales[key] === profile.scale);
+        cur.gameFps = profile.gameFps;
+        cur.menuFps = profile.menuFps;
+        if (cur.gfx === 'auto') cur.gfx = profile.gfx;
+        cur.idlePause = profile.idlePause;
+        cur.customReady = true;
+      }
       if (manual) cur.renderPreset = 'custom';
-      cur[k] = v; save();
+      cur[k] = v;
+      if (field || k === 'renderPreset') profile = currentProfile();
+      save();
       Settings.apply(k);
       if (manual) for (const f of subs) { try { f('renderPreset', cur.renderPreset); } catch (e) { console.error(e); } }
       for (const f of subs) { try { f(k, v); } catch (e) { console.error(e); } }
     },
     reset: function () {
-      cur = Object.assign({}, DEF); save();
+      cur = Object.assign({}, DEF); profile = currentProfile(); save();
       Settings.apply();
       for (const k of Object.keys(DEF)) for (const f of subs) { try { f(k, cur[k]); } catch (e) { console.error(e); } }
     },

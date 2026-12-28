@@ -100,6 +100,7 @@
       this.uniform = d.createBuffer({size:this.uniforms.byteLength,usage:GPUBufferUsage.UNIFORM|GPUBufferUsage.COPY_DST});
       this.V.cv.after(cv);
       this.ready = true;
+      this.V.R?.requestPaint?.('backend');
     }
     // WebGL 2 的多重采样深度先解析为单样本，再以 24 位无损编码交给合成通道。
     depth(w,h) {
@@ -222,6 +223,7 @@
         this.calls++; this.triangles+=g.count/3*p.used;this.instanceCount+=p.used;
       }
       pass.end(); d.queue.submit([draw.finish()]);this.frames++;
+      if (V.R?.stats?.counts) V.R.stats.counts.gpu++;
       this.cv.style.width=src.style.width;this.cv.style.height=src.style.height;
       this.cv.style.display=V.shown?'block':'none';src.style.display='none';
     }
@@ -229,6 +231,7 @@
       if (this.closed) return;
       console.warn('WebGPU 回退到 WebGL 2',reason);
       this.dispose();
+      this.V.R?.requestPaint?.('backend');
     }
     releaseFrame() {
       for (const k of ['city','zMap','zBuffer','ms']) { this[k]?.destroy(); this[k]=null; }

@@ -539,13 +539,21 @@ async function runDisplayTutorialChecks({E,send,tap,wait,audit,until,delay}) {
  await tap('document.querySelector(".vx-exit")');await wait();
  await resume('adv-fare');
  await E('CM.Tutorial.detach();CM.ui.showSettings("display");true');await wait();
+ await E('document.querySelector("[data-preset=custom]").scrollIntoView({block:"center"});true');await wait();
+ await tap('document.querySelector("[data-preset=custom]")');
+ await until('CM.Settings.get("renderPreset")==="custom"&&!!document.querySelector("[data-setting=resolution]")');
  await E('document.querySelector("[data-setting=resolution]").scrollIntoView({block:"center"});true');await wait();
  await audit('resolution options','[data-setting=resolution] button','[data-setting=resolution] button');
- await tap('document.querySelector("[data-setting=resolution] button:nth-child(3)")');
+ await tap('document.querySelector("[data-setting=resolution] button:nth-child(6)")');
+ await until('CM.Settings.get("resolution")==="1080p"');
  await E('document.querySelector("[data-setting=renderStats]").scrollIntoView({block:"center"});true');await wait();
- await tap('document.querySelector("[data-setting=renderStats]")');
+ await audit('render stats options','[data-setting=renderStats] button','[data-setting=renderStats] button');
+ await tap('document.querySelector("[data-setting=renderStats] button:nth-child(3)")');
+ await until('CM.Settings.get("renderStats")==="detail"');
+ await tap('document.querySelector("[data-setting=renderStats] button:nth-child(2)")');
+ await until('CM.Settings.get("renderStats")===true');
  await E('CM.ui.closeScreen();CM.Settings.set("scaleBar",false);true');await wait();
- await until('CM.R.cv.height===1920&&CM.R.cv.width===1079&&CM.ui.renderMeter.offsetWidth>0&&CM.ui.renderMeter.textContent.includes("P95")');
+ await until('CM.R.stats.height===1920&&CM.R.stats.width===1079&&CM.R.cv.width===375&&CM.R.cv.height===667&&CM.ui.renderMeter.offsetWidth>0&&CM.ui.renderMeter.textContent.includes("1079")');
  await E('CM.Settings.set("resolution","invalid");CM.Settings.set("renderStats",false);CM.Settings.set("scaleBar",true);true');
  await until('CM.Settings.get("resolution")==="auto"&&!CM.ui.renderMeter.offsetWidth');
  await send('Emulation.setTouchEmulationEnabled',{enabled:false});
@@ -553,7 +561,7 @@ async function runDisplayTutorialChecks({E,send,tap,wait,audit,until,delay}) {
  await wait();
  for(const [mode,w,h] of [['native',1920,1080],['1440p',2560,1440],['4k',3840,2160]]){
   await E('CM.Settings.set("resolution",'+JSON.stringify(mode)+');true');
-  await until('CM.R.cv.width==='+w+'&&CM.R.cv.height==='+h+'&&CM.R.stats.width==='+w);
+  await until('CM.R.cv.width===1920&&CM.R.cv.height===1080&&CM.R.stats.width==='+w+'&&CM.R.stats.height==='+h);
   if(!await E('CM.R.w===1280&&CM.R.h===720&&CM.R.cv.getBoundingClientRect().width===1280'))throw Error('Map viewport resized by '+mode);
  }
  await E('CM.Settings.set("resolution","auto");true');

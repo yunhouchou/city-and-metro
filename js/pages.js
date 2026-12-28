@@ -1380,6 +1380,7 @@
       }
       const show = pairs.length > 0;
       ui.roadFlow = show ? { link, pairs: pairs.reverse(), animate: !CM.Settings.reducedMotion(), draw: drawRoadFlow } : null;
+      ui.R.requestPaint?.('layer');
       for (const button of switches.children) {
         const on = Number(button.dataset.dir) === choice;
         button.classList.toggle('on', on); button.setAttribute('aria-pressed', String(on));

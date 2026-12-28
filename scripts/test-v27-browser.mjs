@@ -7,7 +7,8 @@ const buildBatchOnly=!!process.env.CM_BUILD_BATCH_ONLY, draftOnly=!!process.env.
 const passageOnly=!!process.env.CM_PASSAGE_ONLY;
 const timeOnly=!!process.env.CM_TIME_ONLY;
 const renderOnly=!!process.env.CM_RENDER_ONLY;
-const silentCheck=buildBatchOnly||draftOnly||passageOnly||timeOnly||renderOnly;
+const idleOnly=!!process.env.CM_IDLE_ONLY;
+const silentCheck=buildBatchOnly||draftOnly||passageOnly||timeOnly||renderOnly||idleOnly;
 const geoFixture=!silentCheck&&process.env.CM_GEO_RECOVERY_ONLY?{faults:new Map([['bj',[503]]]),requests:[]}:null;
 async function simulateGeoFailure(url, response) {
   if (silentCheck && /\.(?:wav|mp3|ogg|m4a|aac|flac|opus|webm|aiff?|weba)$/i.test(decodeURIComponent(url.pathname))) {
@@ -49,6 +50,10 @@ if(silentCheck){
   await send('Page.addScriptToEvaluateOnNewDocument',{source:`
     Object.defineProperties(window,{AudioContext:{value:undefined},webkitAudioContext:{value:undefined}});
     HTMLMediaElement.prototype.play=()=>Promise.resolve();
+    // Test only. The game normally ignores software adapters on the user's device.
+    if (${!!process.env.CM_SOFT_WEBGPU} && window.GPUAdapterInfo) {
+      Object.defineProperty(GPUAdapterInfo.prototype,'isFallbackAdapter',{get:()=>false});
+    }
     const prefs=JSON.parse(localStorage.getItem('cm1.settings')||'{}');
     localStorage.setItem('cm1.settings',JSON.stringify({detail:'simple',mapView:'2d',...prefs,sound:false}));
     // Use the game's canvas terrain in 2D so software WebGL doesn't delay touch events.
@@ -56,11 +61,14 @@ if(silentCheck){
       if (window.CM?.View3D) CM.View3D.prototype.useGL=false;
     });
   `});
-  if(renderOnly)await send('Emulation.setEmulatedMedia',{features:[{name:'prefers-reduced-motion',value:'no-preference'}]});
+  if(renderOnly||idleOnly)await send('Emulation.setEmulatedMedia',{features:[{name:'prefers-reduced-motion',value:'no-preference'}]});
   await send('Page.navigate',{url:gameURL});
 }
 await until('!!window.CM?.ui&&!!document.querySelector(".start-menu")',30000).catch(e=>{throw Error([e.message,...errors.slice(0,2)].join('\n'))});
-if(renderOnly){
+if(idleOnly){
+ const {checkIdle}=await import('./idle-browser-cases.mjs');
+ await checkIdle({evaluate,send,until,delay,screenshot});
+}else if(renderOnly){
  const {checkRender}=await import('./render-browser-cases.mjs');
  await checkRender({evaluate,send,until,delay,screenshot});
 }else if(timeOnly){

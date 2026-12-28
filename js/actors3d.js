@@ -9,7 +9,18 @@
   underScene(){if(!this.underground){this.underground=new T.Scene();this.underGroup=new T.Group();this.underHemi=this.V.hemi.clone();this.underSun=this.V.sun.clone();this.underSun.castShadow=false;this.underground.add(this.underGroup,this.underHemi,this.underSun,this.underSun.target);}return this.underground;}
   // 地下场景的着色器第一次使用时改为后台并行编译（v2.3）：以前第一次切到地下视图要同步编译，整页卡住数秒；编译完成前先不画地下车厢与线路
   renderUnderground(){if(!this.underCount&&!this.V.trackUnderground)return;const V=this.V,renderer=V.r,auto=renderer.autoClear;this.underHemi.copy(V.hemi);this.underSun.color.copy(V.sun.color);this.underSun.intensity=V.sun.intensity;this.underSun.position.copy(V.sun.position);this.underSun.target.position.copy(V.sun.target.position);this.underground.fog=V.scene.fog;
-   if(!this.ugReady){if(!renderer.compileAsync){this.ugReady=true;}else{if(!this.ugBusy){this.ugBusy=true;const done=()=>{this.ugReady=true;this.ugBusy=false;};try{renderer.compileAsync(this.underground,V.camera).then(done,done);}catch(e){done();}}return;}}
+   if(!this.ugReady && renderer.compileAsync){
+     if(this.ugBusy)return;
+     this.ugBusy=true;
+     const done=()=>{
+       this.ugReady=true;
+       this.ugBusy=false;
+       if(V.R?.v3===V)V.R.requestPaint?.('backend');
+     };
+     try{renderer.compileAsync(this.underground,V.camera).then(done,done);}catch(e){done();}
+     return;
+   }
+   this.ugReady=true;
    renderer.autoClear=false;try{renderer.clearDepth();renderer.render(this.underground,V.camera);}finally{renderer.autoClear=auto;}}
   trainGeometry(){const s=new T.Shape(),rx=.08,rz=.33;s.moveTo(-.5+rx,-.5);s.lineTo(.5-rx,-.5);s.quadraticCurveTo(.5,-.5,.5,-.5+rz);s.lineTo(.5,.5-rz);s.quadraticCurveTo(.5,.5,.5-rx,.5);s.lineTo(-.5+rx,.5);s.quadraticCurveTo(-.5,.5,-.5,.5-rz);s.lineTo(-.5,-.5+rz);s.quadraticCurveTo(-.5,-.5,-.5+rx,-.5);const g=new T.ExtrudeGeometry(s,{depth:1,bevelEnabled:false,curveSegments:3});g.rotateX(-Math.PI/2);g.translate(0,-.5,0);return g;}
   prepareMaterial(m){if(m.userData.actorFade)return;m.userData.actorFade=true;m.transparent=true;m.forceSinglePass=true;m.onBeforeCompile=sh=>{sh.vertexShader=sh.vertexShader.replace('#include <common>','#include <common>\nattribute float actorFade;varying float vActorFade;').replace('#include <begin_vertex>','#include <begin_vertex>\nvActorFade=actorFade;');sh.fragmentShader=sh.fragmentShader.replace('#include <common>','#include <common>\nvarying float vActorFade;').replace('#include <color_fragment>','#include <color_fragment>\ndiffuseColor.a*=vActorFade;');};m.customProgramCacheKey=()=> 'cm-actor-fade-1';}

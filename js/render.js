@@ -96,7 +96,7 @@
       this.setGame(this.game);
       this.follow = follow; this.hl = hl;
     });
-    this.dpr = 1; this.w = 0; this.h = 0;
+    this.dpr = this.mapDpr = 1; this.w = 0; this.h = 0;
     // yaw / pitch：三维视图的旋转（弧度，0 为正北朝上）与俯仰（度，90 为正俯视）；tyaw / tpitch 为目标值，平滑跟随
     this.cam = { cx: 30, cy: 40, zoom: 13, tz: 13, anchor: null, view: 1, t: 1, under: 0, tu: 0, fly: null, yaw: 0, tyaw: 0, pitch: PITCH_DEF, tpitch: PITCH_DEF };
     this.v3 = null; this.p3 = null; this.projKey = '';
@@ -109,7 +109,10 @@
     this.labelsOn = true;
     this.M = [1, 0, 0, 1]; this.z = 13; this.ox = 0; this.oy = 0; this.hs = 0; this.det = 1;
     this.core = new CM.RenderCore();
-    this.stats = { fps: 0, chunksDrawn: 0 };
+    // 每个渲染器独立累加。图层按绘制轮次计，GL 按 draw call 计，WebGPU 按提交计。
+    this.stats = { fps: 0, chunksDrawn: 0, counts: {
+      map: 0, base: 0, scene: 0, buildings: 0, metro: 0, actors: 0, labels: 0, overlay: 0, gl: 0, gpu: 0
+    } };
     this.linkGrid = null; this.linkGridVer = -1;
     this.th = TH; this.themeName = 'light';
     this.mapLabelsOn = true; this.agentsOn = true;
@@ -253,6 +256,7 @@
       this.ovBusy = false;
       const old = R.overview; R.overview = m.bitmap; R.overviewAt = performance.now(); this.ovAt = R.overviewAt;
       R.overviewChanged = true;
+      R.requestPaint?.('tiles');
       if (old && old.close) old.close();
       if (R.game && R.game.city.version === m.version && this.ovAirKey === (R._facm && R._facm.airKey)) R.overviewStale = false;
     }
@@ -271,6 +275,13 @@
   };
   Renderer.prototype.adaptDetail = function (dt) {
     const d = this.detail, elapsed = Math.min(0.1, dt || 1 / 60);
+    const gfx = CM.Settings?.renderProfile?.()?.gfx ?? 'auto';
+    if (gfx === 'standard' || gfx === 'high') {
+      d.tier = gfx === 'standard' ? 1 : 0;
+      d.busy = d.calm = 0;
+      this.stats.detailTier = d.tier;
+      return;
+    }
     // 地图块绘制时间不计入：它有自己的预算，补块时降低细节只会换来更多重绘
     const q = this.lastQueueMs || 0;
     const work = Math.max(0, (this.lastFrameMs == null ? (this.lastRenderMs || 0) : this.lastFrameMs) - q);
@@ -394,7 +405,10 @@
     if (this.tiles) this.tiles.reset();
   };
   // 主题切换等需要「一次画清」时：在 ms 毫秒内放宽每帧的绘制预算，画面内的块补齐即结束
-  Renderer.prototype.warm = function (ms) { this.warmUntil = performance.now() + (ms || 1500); };
+  Renderer.prototype.warm = function (ms) {
+    this.warmUntil = performance.now() + (ms || 1500);
+    if (this.stats.idle) this.requestPaint?.('scene');
+  };
   Renderer.prototype.sharpReady = function () {
     // 切换主题的快照也要等当前可见的三维地标，旧帧或平面视图不等待。
     const building = this.p3 && this.v3?.modelsPending && this.frame - this.v3.modelsAt <= 1;
@@ -522,6 +536,7 @@
     this._rk = null; this.styleEpoch = g ? Math.floor(g.clock.y / 5) : null; this.styleYear = g ? this.styleEpoch * 5 : null;
     this._walkHintCache=null;this.walkTransferHints=[];
     this.warm(2500);
+    this.requestPaint?.('scene');
   };
   // 切换主题：重建地面与建筑缓存（总览图立即重绘，避免空白）
   // v2.1：画面内正在使用的块按主题暂存（城市没有变化时切回原主题立即清晰；不计入缓存上限，只留一套）
@@ -612,7 +627,8 @@
     const mobile = coarsePointer && coarsePointer.matches;
     const native = window.devicePixelRatio || 1;
     let ratio = native;
-    if (profile) ratio = native * (overlay ? 1 : profile.scale);
+    if (overlay) ratio = native;
+    else if (profile?.scale > 0) ratio = native * profile.scale;
     else if (target) ratio = Math.min(target / shorter, target * 16 / 9 / longer);
     else if (mode !== 'native') {
       const cap = Math.max(1, Math.sqrt(5.5e6 / (w * h)));
@@ -722,6 +738,7 @@
   };
   // 切换投影，保留焦点、缩放、朝向、地下状态和绘线链。取消旧投影下的缩放锚点。
   Renderer.prototype.setMapView = function (mode) {
+    this.requestPaint?.('camera');
     const c = this.cam;
     if (mode === '3d' && !this.use3D()) { this.fallback2D(true); return; }
     c.view = mode === '2d' ? 0 : 1;
@@ -744,6 +761,7 @@
     const c = this.cam;
     c.fly = { fx: c.cx, fy: c.cy, fz: c.zoom, tx: x, ty: y, tzm: zoom || Math.max(c.zoom, 20), t: 0, dur: dur || 0.65 };
     c.anchor = null;
+    this.requestPaint?.('camera');
   };
   Renderer.prototype.setUnder = function (on) { this.cam.tu = on ? 1 : 0; };
   Renderer.prototype.clampCam = function () {
@@ -4288,13 +4306,13 @@
   };
 
   // ---------------- 每帧绘制 ----------------
-  Renderer.prototype.render = function (dt, ui, frameDt = dt) {
+  Renderer.prototype.render = function (dt, ui, frameDt = dt, hoverOnly = false) {
     if (this.contextLost || this.scenePaused) return;
     this.overviewChanged = false;
     const frameStart = performance.now();
     this.frame++; this.time += dt; this.dt = dt;
     // 帧率上限主动跳过的时间计入镜头动画，不计作性能不足。
-    this.adaptDetail(frameDt);
+    if (!hoverOnly) this.adaptDetail(frameDt);
     this.resize();
     const ctx = this.ctx, dpr = this.dpr, g = this.game;
     if (!g) { ctx.setTransform(1, 0, 0, 1, 0, 0); ctx.fillStyle = U.rgb(TH.bg); ctx.fillRect(0, 0, this.cv.width, this.cv.height); return; }
@@ -4330,14 +4348,19 @@
     }
     const groundAlpha = 1 - 0.68 * under, eff = z * Math.min(this.mapDpr, 1.5);
     let gl2d = !v3on && this.v3?.usable() && this.v3.useGL !== false && !!CM.GroundGL;
+    // 静止后的光标预览在透明上层绘制。相机、底图或分析图层改变时仍完整渲染。
+    const reuseGround = hoverOnly && !moving && this.layer === 'none' && this.v3?.shown &&
+      (v3on || gl2d) && this.v3.cw === this.w && this.v3.ch === this.h;
     let fpLeft = 0;
-    if (gl2d) {
+    if (gl2d && !reuseGround) {
       try { fpLeft = this.v3.frameGround(this, groundAlpha, under, eff * 0.85 > 16, this.view); }
       catch (err) { this.v3.disableGroundGL(err); gl2d = false; }
     }
     if (this.v3) this.v3.show(v3on || gl2d);
-    const scaledFlat = !v3on && !gl2d && this.mapDpr < dpr;
+    const scaledFlat = !v3on && !gl2d && this.mapDpr !== dpr;
     if (!scaledFlat) this.flatMap = null;
+    const counts = this.stats.counts;
+    counts.map++;
     ctx.setTransform(1, 0, 0, 1, 0, 0);
     if (v3on || gl2d) ctx.clearRect(0, 0, this.cv.width, this.cv.height);
     else { ctx.fillStyle = U.rgb(U.mixc(TH.fog || TH.bg, TH.bgUnder, under)); ctx.fillRect(0, 0, this.cv.width, this.cv.height); }
@@ -4371,6 +4394,7 @@
           this.drawFlatTiles(ctx, queue, eff);
         }
       }
+      if (!reuseGround) counts.base++;
       ctx.setTransform(dpr * z, 0, 0, dpr * z, dpr * this.ox, dpr * this.oy);
     }
     ctx.globalAlpha = 1;
@@ -4395,7 +4419,7 @@
     const agents = this.agentsOn && this.layerFade < 0.5 ? CM.agents : null;
     if (!v3on && agents) {
       const alpha = (1 - under) * (1 - this.layerFade);
-      if (alpha > 0) agents.drawAll(ctx, this, alpha);
+      if (alpha > 0) { agents.drawAll(ctx, this, alpha); counts.actors++; }
       if (z >= 16 && alpha > 0.3) this.drawCranes(ctx, alpha);
     }
     // ---- 图层（线状） ----
@@ -4409,6 +4433,7 @@
     this.drawHeritage(ctx, under);
     this.drawDemolitions(ctx, under);
     this.drawMetro(ctx, ui);
+    counts.metro++;
     if (CM.CityLink) CM.CityLink.draw(this, ctx, (CM.DATA.cityLink?.frontier && CM.tools?.tool === 'line' ? 1 : 1 - under) * (1 - this.layerFade));
     if (CM.Juris) CM.Juris.draw(this, ctx, (1 - under) * (1 - this.layerFade));   // 一图两城（v3.3）：两城的陆地边界
     this.drawPortals(ctx, (1 - under) * (1 - this.layerFade));
@@ -4425,10 +4450,10 @@
     this.drawLabels(ctx, ui);
     if (CM.Grid) CM.Grid.drawLabels(ctx, this);
     if (this.hl) this.drawHighlight(ctx);
-    if (ui && ui.drawOverlay) ui.drawOverlay(ctx, this);
+    if (ui && ui.drawOverlay) { ui.drawOverlay(ctx, this); counts.overlay++; }
     if (this.follow && agents) CM.Follow.drawPointer(ctx);
     // ---- 三维：本帧的地面、建筑、模型与地面位图交给 WebGL 绘制（补块任务进入下面的统一队列） ----
-    if (v3on) {
+    if (v3on && !reuseGround) {
       try { this.v3.frame(this, queue, { under: under, bAlpha: (1 - under) * (1 - this.layerFade * (this.layer === 'cong' ? 0.7 : 1)) }); }   // 拥堵图层下楼宇保留约三成（半透明）
       catch (err) { this.fail3D(err); return; }
     }
@@ -4445,6 +4470,10 @@
     // 位图预绘只使用本帧剩余时间，跟车时仍保留三维沿线预绘预算。
     if (ahead && !v3on) budget = this.core.allowance(CFG.perf.prefetchMs, 0);
     else budget = this.core.allowance(ahead ? Math.max(budget, 0.35) : budget, pending ? 1 : ahead ? 0.35 : 0);
+    // 静止时合并生成可见建筑，避免每做 1ms 的分块工作都先提交一次完整城市场景。
+    if (pending && v3on && !g.speed && !g.pending && !g.jumping && !this.interacting && !CM.frameBudget?.active) {
+      budget = Math.max(budget, CFG.perf.chunkBudgetMs);
+    }
     const gver = g.city.version + ':' + this.roadVer + ':' + this.styleEpoch + ':' + this.themeName + ':' + (this._facm && this._facm.airKey);
     if (this.groundJob) {
       const active = queue.find((q) => q.kind === 'g' && q.key === this.groundJob.key);
@@ -7191,6 +7220,7 @@
 
   // ---------------- 地图定位高亮：片区（矩形）、区域（范围与边界）、道路（线形）、地点（圆），脉动显示数秒 ----------------
   Renderer.prototype.setHighlight = function (hl) {
+    if (hl || this.hl) this.requestPaint?.('highlight');
     this.hl = hl ? Object.assign({ t0: this.time, dur: 7 }, hl) : null;
     if (this.hl) for (const it of this.hl.kind === 'multi' ? this.hl.items : [this.hl]) if (it.kind === 'region') this.regionMask(it.region);
   };
@@ -7290,6 +7320,7 @@
     this.labA = U.clamp((this.labA == null ? (this.labelsOn ? 1 : 0) : this.labA) + (this.labelsOn ? step : -step), 0, 1);
     this.mapLabA = U.clamp((this.mapLabA == null ? (this.mapLabelsOn !== false ? 1 : 0) : this.mapLabA) + (this.mapLabelsOn !== false ? step : -step), 0, 1);
     if (this.labA < 0.01 && this.mapLabA < 0.01 && !this.labelsOn && this.mapLabelsOn === false && this.layer === 'none') { this.labelImage = null; return; }
+    this.stats.counts.labels++;
     const sig = [this.w, this.h, this.dpr, this.cam.under, this.tEase > 0.5, this.bFade > 0.5, g.city.version, g.clock.y, g.clock.m, g.netVersion, this.layer, AX.flag(), this.themeName, document.fonts ? document.fonts.status : '', this.layerSig(), !!this.labelsOn, this.mapLabelsOn !== false, !!CM.Settings.get('lineTags')].join('|');
     const camKey = this.z + ':' + this.ox + ':' + this.oy + ':' + this.hs + ':' + this.projKey, now = performance.now(), moving = camKey !== this._lblCam;
     this._lblCam = camKey;

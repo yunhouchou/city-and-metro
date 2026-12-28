@@ -136,7 +136,12 @@
       h('div', { class: 'jp-foot' }, '逐日结算票款与运营费用，按月处理拨款、城市发展、区域开放与任务')), null);
     const J = this._jp = { p: 0, disp: 0, t: performance.now(), ym: -1, evN: g.events.length };
     const tick = function (now) {
-      if (self._jp !== J || !fill.isConnected) return;
+      if (self._jp !== J) return;
+      // 直接续跑时进度卡可能仍连接在隐藏界面上，不能只检查 isConnected。
+      if (g.jumping !== j || !fill.isConnected || self.screen.classList.contains('hidden')) {
+        self._jp = null;
+        return;
+      }
       const dt = Math.min(0.1, (now - J.t) / 1000); J.t = now;
       J.disp += (J.p - J.disp) * (1 - Math.exp(-dt * 7));
       const p = J.disp;
