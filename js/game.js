@@ -35,6 +35,17 @@
   const lp = function (p, label) { if (CM.loadProgress) CM.loadProgress(p, label); };
   Game.create = function (opts) { return drain(Game.createGen(opts, true)); };
   Game.restore = function (s) { return drain(Game.restoreGen(s, true)); };
+
+  function lockDifficulty(g, input) {
+    // 旧存档沿用标准参数。大厅中的选择不会影响继续游戏或读取的存档。
+    const value = g.mode === 'challenge' && !g.tutorial ? CM.Difficulty.resolve(input) : null;
+    Object.defineProperty(g, 'difficulty', { value });
+  }
+  function createModel(g) {
+    const model = new CM.Model(g.city, { deferDemand: true, habitAsc: g.difficulty?.habit });
+    model.habitAge = Game.habitAge(g);
+    return model;
+  }
   // 片区提前开放的人口门槛按哪份人口比较：一图两城各按自己的人口曲线增长时（v3.9 广州—佛山），比较片区所属城市的人口；否则比较全图人口
   Game.regionPopFn = function (city, tot) {
     // 只有片区进入提前开放窗口时才需要人口，本月所有候选片区共用一次汇总。
@@ -56,6 +67,7 @@
       g.mode = opts.mode;
       g.seed = opts.seed || (CFG.START.y * 10000 + 101);
       if (opts.tutorial) g.tutorial = { step: 0, done: [], started: Date.now() };
+      lockDifficulty(g, opts.difficulty);
       g.noTasks = opts.mode === 'free' && !opts.tutorial && !!opts.noTasks;   // 自由建造关闭任务（v4.1）：不发布任何任务
       g.createdAt = Date.now();
       if (CM.Traits) CM.Traits.Arch.attach(g);   // 考古发现（v3.0）：新局没有发现，清掉同一地图上一局的展示加成
@@ -67,8 +79,7 @@
       lp(0.06, '准备地图');
       yield* g.city.generateGen(g.seed, g.clock.y);
       lp(0.2, '生成城市与道路');
-      g.model = new CM.Model(g.city, { deferDemand: true });
-      g.model.habitAge = Game.habitAge(g);
+      g.model = createModel(g);
       g.model.setYear(g.clock.y);
       g.model.setDayType(CM.Model.dayType(g.clock.y, g.clock.m, g.clock.d));
       g.traffic = { v: CFG.TRAFFIC_MODEL };
@@ -79,7 +90,7 @@
       g.compiled = M.compile(g.net, g.city);
       g.model.setNetwork(g.compiled);
       lp(0.3, '建立交通模型');
-      g.econ = new CM.Economy(g.mode, g.clock.y, g.clock.m);
+      g.econ = new CM.Economy(g.mode, g.clock.y, g.clock.m, g.difficulty);
       if (CM.Guangfo) CM.Guangfo.seed(g.econ);
       g.model.fare = g.econ.fare; g.model.crossFee = g.econ.cross;
       g.tasks = new CM.Tasks();
@@ -355,8 +366,7 @@
     previous.cancelPredict();
     previous.epoch = (previous.epoch || 0) + 1;
     this._trafficCacheTarget = null;
-    const model = new CM.Model(this.city, { deferDemand: true });
-    model.habitAge = Game.habitAge(this);
+    const model = createModel(this);
     model.fare = this.econ.fare;
     model.crossFee = this.econ.cross;
     if (this.fleet && CM.Fleet) model.fleetSource = net => CM.Fleet.plan(this, net);
@@ -1491,7 +1501,8 @@
   Game.prototype.serialize = function () {
     if (this.pending || this.jumping) throw new Error('正在进行月度结算，请稍候再保存');
     return {
-      meta: { gameId: this.id, name: this.name, mode: this.mode, seed: this.seed, createdAt: this.createdAt, gameVersion: CFG.GAME_VERSION, map: this.mapId || 'gz', mapVersion: (CM.MAPS[this.mapId || 'gz'] || {}).mapVersion || 1, scenario: (CM.MAPS[this.mapId || 'gz'] || {}).scenario || '', mapFp: (CM.MAPS[this.mapId || 'gz'] || {}).fp || '' },
+      meta: { gameId: this.id, name: this.name, mode: this.mode, difficulty: this.difficulty || undefined,
+        seed: this.seed, createdAt: this.createdAt, gameVersion: CFG.GAME_VERSION, map: this.mapId || 'gz', mapVersion: (CM.MAPS[this.mapId || 'gz'] || {}).mapVersion || 1, scenario: (CM.MAPS[this.mapId || 'gz'] || {}).scenario || '', mapFp: (CM.MAPS[this.mapId || 'gz'] || {}).fp || '' },
       clock: Object.assign({}, this.clock),
       city: this.city.serialize(),
       trafficWarm: this.trafficWarmState(),
@@ -1542,6 +1553,7 @@
       g.digs = s.digs || null; g.finds = s.finds || null;   // 考古发现（v3.0）：已判定的工点与发现，建需求之前接上
       if (CM.Traits) CM.Traits.Arch.attach(g);
       if (s.tutorial) g.tutorial = s.tutorial;
+      lockDifficulty(g, m.difficulty);
       if (s.voices) g.voices = s.voices;
       // 市民故事的年代迁移会读取存档日期，先恢复时钟。
       if (!s.clock) throw new Error('存档缺少可核实的游戏日期');
@@ -1576,7 +1588,7 @@
         if (k >= 0 && !g.city.regionOpen[k] && g.city.regions[k].open != null && g.city.regions[k].open <= g.clock.y) { g.city.openRegion(k, g.clock.y, g.clock.m); airportOpened = g.city.regions[k]; }
       }
       // 先设置存档年份，再构建一次需求，避免构造器按开局年完整求一遍后立即丢弃。
-      g.econ = CM.Economy.restore(s.econ, g.clock);
+      g.econ = CM.Economy.restore(s.econ, g.clock, g.difficulty);
       const repairedLedger = g.econ.cur !== s.econ.cur;
       if (s.mapUpgrade?.guangfoSource) g.econ.restoreOpeningGrant(g.clock);
       if (CM.Guangfo) g.econ.restoreCityAccounts(s.econ.cityAccounts, s.mapUpgrade?.guangfoSource);
@@ -1584,8 +1596,7 @@
       const warm = reuseTraffic && CM.TrafficCache?.guard && CM.SIM_STAMP && s.trafficWarm?.stamp === CM.SIM_STAMP ? s.trafficWarm : null;
       // 建城和上一次交通刷新之间可能已有拆迁，先恢复求解使用的小区输入。
       function* initModel(state) {
-        g.model = new CM.Model(g.city, {deferDemand:true});
-        g.model.habitAge = Game.habitAge(g);
+        g.model = createModel(g);
         g.model.fare = g.econ.fare; g.model.crossFee = g.econ.cross;
         g.model.setYear(s.trafficYear != null ? s.trafficYear : g.clock.y + (g.clock.m - 1) / 12);   // 不刷新的月份里，交通结果对应的年份早于当前日期（v2.6）
         g.model.setDayType(CM.Model.dayType(g.clock.y, g.clock.m, g.clock.d));

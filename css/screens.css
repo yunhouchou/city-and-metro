@@ -47,6 +47,56 @@
 .ms2 .msel-empty { width:100%; padding:8px; gap:6px; }
 .ms2 .ms2-actbar { background:var(--surface-solid); }
 
+/* 经营挑战开局。原生对话框置于选图面板上方，小屏幕上只滚动内容区。 */
+.map-difficulty {
+  position:fixed; margin:auto; padding:0; color:var(--text); background:var(--surface-solid);
+  inset:calc(var(--view-top) + var(--safe-top)) calc(var(--view-right) + var(--safe-right)) calc(var(--view-bottom) + var(--safe-bottom)) calc(var(--view-left) + var(--safe-left));
+  width:min(580px,calc(var(--view-width) - var(--safe-left) - var(--safe-right) - 24px));
+  height:fit-content; max-height:calc(var(--view-height) - var(--safe-top) - var(--safe-bottom) - 24px);
+  border:1px solid var(--ws-edge); border-radius:20px; box-shadow:var(--shadow); overflow:hidden;
+  --diff-pad:clamp(14px,4vw,24px);
+}
+.map-difficulty[open] { display:flex; flex-direction:column; }
+.map-difficulty::backdrop { background:rgba(7,22,44,.46); }
+.diff-body { min-height:0; overflow-y:auto; overscroll-behavior:contain; padding:var(--diff-pad) var(--diff-pad) 16px; }
+.diff-head, .diff-line, .diff-lock, .diff-actions, .diff-controls:not([hidden]) { display:flex; align-items:center; gap:10px; }
+.diff-head .ico { width:23px; height:23px; color:var(--gold); }
+.diff-head h2 { font-size:19px; margin:0; flex:none; }
+.diff-head span:last-child { margin-left:auto; color:var(--muted); text-align:right; }
+.diff-choices { display:grid; grid-template-columns:repeat(6,minmax(0,1fr)); gap:5px; margin:18px 0 14px; }
+.diff-choice {
+  border:1px solid var(--line); background:var(--surface-2); color:var(--muted); border-radius:10px;
+  font-size:14px; font-weight:600; padding:5px 2px; min-height:44px; cursor:pointer; overflow-wrap:anywhere;
+}
+.diff-choice:hover { border-color:var(--accent); }
+.diff-choice[aria-pressed=true], .diff-actions .diff-go { background:var(--ws-blue); color:#fff; }
+.diff-preview { background:var(--ws-tint); padding:0 14px; border-radius:14px; font-variant-numeric:tabular-nums; }
+.diff-row { padding:12px 0; }
+.diff-row + .diff-row { border-top:1px solid var(--line-strong); }
+.diff-label { display:flex; align-items:center; flex-wrap:wrap; gap:4px 8px; font-size:14px; font-weight:600; }
+.diff-ratio { font-size:12px; color:var(--accent); background:var(--accent-soft); padding:2px 6px; border-radius:6px; }
+.diff-value { margin-left:auto; text-align:right; font-size:17px; overflow-wrap:anywhere; }
+.diff-controls { margin-top:6px; }
+.diff-controls input { height:40px; min-width:0; margin:0; flex:1; cursor:pointer; accent-color:var(--accent); background:none; }
+.diff-controls .iconbtn { height:40px; width:40px; background:var(--surface-solid); color:var(--accent); }
+.diff-controls .iconbtn:disabled { opacity:.45; cursor:default; }
+.diff-detail { color:var(--muted); line-height:1.6; margin-top:12px; }
+.diff-lock { gap:6px; flex:none; color:var(--navy); font-weight:600; line-height:1.5; padding:12px var(--diff-pad) 0; border-top:1px solid var(--line); }
+.diff-actions { flex:none; justify-content:flex-end; padding:14px var(--diff-pad); }
+.diff-actions .btn { min-height:44px; padding-inline:20px; font-size:14px; }
+@media (max-width:560px) {
+  .diff-choices { grid-template-columns:repeat(3,minmax(0,1fr)); margin:12px 0; }
+  .diff-preview { padding-inline:10px; }
+  .diff-line { gap:7px; }
+  .diff-value { font-size:15px; }
+  .diff-actions { padding-block:10px; }
+  .diff-actions .diff-go { flex:1; }
+}
+@media (max-width:390px) {
+  .diff-line .badge { display:none; }
+  .diff-head h2 { font-size:17px; }
+}
+
 /* Settings and saves */
 .ws-search { display:flex; align-items:center; gap:8px; background:var(--surface-2); border:1px solid var(--line-strong); padding:0 10px; min-width:0; min-height:38px; color:var(--muted); border-radius:11px; }
 .ws-search:focus-within { border-color:var(--accent); box-shadow:var(--ring); }

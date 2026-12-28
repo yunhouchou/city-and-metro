@@ -267,7 +267,7 @@
     const adopt = m.adoption ? .5 * (m.adoption[o.s] + m.adoption[d.s]) : 1;
     const hb = m.habit ? .5 * (m.habit[res.zo] + m.habit[res.zd]) : 0;
     const factor = CM.Model.serviceShare(per) * adopt;
-    const diff = gtM - gtCar - (CFG.habit?.asc || 0) * hb - (CFG.choice.metroAsc || 0);
+    const diff = gtM - gtCar - m.habitAsc * hb - (CFG.choice.metroAsc || 0);
     const feeder = !!(o.feed || d.feed), share = (o.feed?.share ?? 1) * (d.feed?.share ?? 1);
     const trial = factor * (feeder ? Math.min(1, Math.max(0, (ck - 1) / 2)) : Math.min(1, ck / 2.4));
     const q = trial * share / (1 + Math.exp(prm.theta * diff));

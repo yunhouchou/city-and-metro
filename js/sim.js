@@ -1460,6 +1460,7 @@
 
   function Model(city, opts) {
     this.city = city;
+    Object.defineProperty(this, 'habitAsc', { value: opts?.habitAsc ?? CFG.habit?.asc ?? 0 });
     this.ZW = CFG.W / CFG.ZONE; this.ZH = CFG.H / CFG.ZONE; this.Z = this.ZW * this.ZH;
     this.BW = Math.ceil(this.ZW / 2); this.BH = Math.ceil(this.ZH / 2); this.B = this.BW * this.BH;
     const norm = function (prof) { const s = prof.reduce(function (a, b) { return a + b; }, 0); return prof.map(function (v) { return v / s; }); };
@@ -3228,7 +3229,7 @@
       bgShare: bg ? bg.share * (1 - (net && CM.Takeover ? CM.Takeover.bgCut(net.C.net, this.year) : 0)) : 0, bgSpeed: bg ? bg.speed : 1, bgWait: bg ? bg.wait : 0, bgFare: bg ? bg.fare : 0, roadKeep: bg ? bg.keep : 0, bgRoad: bg && bg.road != null ? bg.road : -1, bgSlow: bg ? bg.slow || 1 : 1,
       acc: acc, accOk: !!accOk, choiceSize: choiceSize, stTheta: CFG.choice.stTheta || 0.2, stGap: CFG.choice.stGap || 12, skimStore: store, gtS: store ? store.gt : null, tmS: store ? store.tm : null, kmS: store ? store.km : null, DS: store ? store.D : null,
       perMin: IND.perMin, capSh: IND.cap.sh, capLz: IND.cap.lz,
-      habit: this.habit && this.habit.length === Z ? this.habit : null, habAsc: CFG.habit ? CFG.habit.asc : 0, habLite: CFG.habit ? CFG.habit.carLite : 0, hubAsc: CFG.choice.hubAsc || 0, hubFeed: CFG.choice.hubFeed || null, mAsc: CFG.choice.metroAsc || 0, service: metroService[p], feeder: CFG.choice.feeder,
+      habit: this.habit && this.habit.length === Z ? this.habit : null, habAsc: this.habitAsc, habLite: CFG.habit ? CFG.habit.carLite : 0, hubAsc: CFG.choice.hubAsc || 0, hubFeed: CFG.choice.hubFeed || null, mAsc: CFG.choice.metroAsc || 0, service: metroService[p], feeder: CFG.choice.feeder,
       hubEligible: Uint8Array.from(fn.list, f => f.T?.hub && !f.ext?.gate),
       mode: P.mode, zMode: P.zMode, zGap: P.zGap,
       homeTrips: P.homeTrips, homeMetro: P.homeMetro, homeWorkMetro: P.homeWorkMetro, zCarPotential: P.zCarPotential, stExtra:P.stExtra, stMode: P.stMode, stFrom: P.stFrom, stTo: P.stTo, stPurpose: P.stPurpose,

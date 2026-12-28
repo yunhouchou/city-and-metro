@@ -294,4 +294,37 @@
     // 动态对象上限（代表性展示）：汽车、车站行人、街道行人、列车上下车乘客（每帧）；声音：列车声部与同时播放的环境短音
     perf: { solverInputMs: 1.5, solverBudgetMs: 5, solverBudgetMaxMs: 10, frameTargetMs: 13, jumpSliceMs: 10, trafficBuildMs: 8, jumpRenderMs: 1500, settlementRenderMs: 120, chunkBudgetMs: 6, sharpBudgetMs: 8, movingBudgetMs: 3, prefetchMs: 2, warmBudgetMs: 10, cacheMaxPx: 24e6, maxCars: 320, maxPeds: 180, maxWalkers: 120, maxRiders: 120, trainVoices: 3, maxOneShots: 6 },
   };
+  // 经营挑战的参数属于各自的存档。不要改写切换地图时共用的 CFG 或全局设置。
+  const profile = (id, funds, grant, habit) => Object.freeze({ id, funds, grant, habit });
+  const presets = Object.freeze({
+    casual: profile('casual', 200, 175, 10),
+    easy: profile('easy', 150, 150, 8),
+    relaxed: profile('relaxed', 125, 125, 6),
+    standard: profile('standard', 100, 100, CM.CFG.habit.asc),
+    hard: profile('hard', 80, 80, 2)
+  });
+  const names = {
+    casual: ['休闲', 'Casual'], easy: ['简单', 'Easy'], relaxed: ['轻松', 'Relaxed'],
+    standard: ['标准', 'Standard'], hard: ['困难', 'Hard'], custom: ['自定义', 'Custom']
+  };
+  function resolve(input) {
+    const id = input?.id;
+    if (typeof id !== 'string') return presets.standard;
+    if (Object.hasOwn(presets, id)) return presets[id];
+    if (id !== 'custom') return presets.standard;
+    const { funds, grant, habit } = input;
+    const percent = n => Number.isInteger(n) && n >= 50 && n <= 500 && n % 5 === 0;
+    if (!percent(funds) || !percent(grant) || !Number.isInteger(habit) || habit < 0 || habit > 15) return presets.standard;
+    return profile(id, funds, grant, habit);
+  }
+  CM.Difficulty = Object.freeze({
+    presets, resolve,
+    name(id) {
+      return (Object.hasOwn(names, id) ? names[id] : names.standard)[CM.I18n?.get() === 'en' ? 1 : 0];
+    },
+    opening(economy, input, year = economy.grantBase[0][0]) {
+      const d = resolve(input);
+      return { funds: economy.startFunds * d.funds / 100, grant: CM.U.interp(economy.grantBase, year) * d.grant / 100 };
+    }
+  });
 })(window.CM);

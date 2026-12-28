@@ -162,6 +162,73 @@
     this.renderThemeBtns();
   };
 
+  // 经营挑战的难度只存在于本次开局对话框中，确认前不修改地图或游戏设置。
+  function chooseDifficulty(button, mp, start) {
+    const D = CM.Difficulty;
+    let profile = D.presets.standard, custom = null;
+    const choices = [...Object.keys(D.presets), 'custom'].map(function (id) {
+      return h('button', { class: 'diff-choice', 'data-id': id, autofocus: id === 'standard', onclick: function () {
+        // 第一次自定义时以当前预设为起点，切回自定义时保留刚才的调整。
+        profile = id === 'custom' ? (custom || D.resolve({ ...profile, id })) : D.presets[id];
+        render();
+      } }, D.name(id));
+    });
+    const rows = [
+      ['funds', '初始资金', 'wallet', 'b-gold', 50, 500, 5],
+      ['grant', '政府月拨款', 'bank', 'b-teal', 50, 500, 5],
+      ['habit', '地铁习惯时间优势', 'train', 'b-blue', 0, 15, 1],
+    ].map(function ([key, label, icon, badge, min, max, step]) {
+      const ratio = key === 'habit' ? null : h('span', { class: 'diff-ratio' });
+      const value = h('b', { class: 'diff-value', 'data-key': key });
+      const adjust = function (next) {
+        if (profile.id !== 'custom') return;
+        custom = profile = D.resolve({ ...profile, [key]: next });
+        render();
+      };
+      const minus = h('button', { class: 'iconbtn', 'aria-label': '减少' + label, onclick: () => adjust(profile[key] - step) }, ic('minus'));
+      const plus = h('button', { class: 'iconbtn', 'aria-label': '增加' + label, onclick: () => adjust(profile[key] + step) }, ic('plus'));
+      const slider = h('input', { type: 'range', 'data-key': key, 'aria-label': label, min, max, step, oninput: () => adjust(+slider.value) });
+      const controls = h('div', { class: 'diff-controls' }, minus, slider, plus);
+      const row = h('div', { class: 'diff-row' },
+        h('div', { class: 'diff-line' }, h('span', { class: 'badge ' + badge }, ic(icon)), h('span', { class: 'diff-label' }, label, ratio), value),
+        controls);
+      return { row, update: function (amounts) {
+        const n = profile[key], text = n + (ratio ? '%' : ' 分钟');
+        if (ratio) ratio.textContent = text;
+        value.textContent = ratio ? U.fmtMoney(amounts[key], undefined, mp.cfg.money) : text;
+        controls.hidden = profile.id !== 'custom';
+        slider.value = n;
+        slider.setAttribute('aria-valuetext', CM.I18n ? CM.I18n.text(text) : text);
+        minus.disabled = n === min;
+        plus.disabled = n === max;
+      } };
+    });
+    function render() {
+      const amounts = D.opening(mp.cfg.economy, profile, mp.cfg.START.y);
+      for (const choice of choices) choice.setAttribute('aria-pressed', String(choice.dataset.id === profile.id));
+      for (const r of rows) r.update(amounts);
+    }
+    const pop = h('dialog', { class: 'map-difficulty', 'aria-label': '选择开局难度' },
+      h('div', { class: 'diff-body' },
+        h('div', { class: 'diff-head' }, ic('trophy'), h('h2', null, '选择开局难度'), h('span', null, mp.name, ' · ', mp.cfg.START.y)),
+        h('div', { class: 'diff-choices', role: 'group', 'aria-label': '难度' }, choices),
+        h('div', { class: 'diff-preview', 'aria-live': 'polite' }, rows.map(r => r.row)),
+        h('div', { class: 'diff-detail' }, '显示的是基础拨款，实际到账还受财力、满意度等因素影响。', h('br'),
+          '时间优势随乘车习惯逐步生效。数值越大，居民越倾向于选地铁，实际车程不变。')),
+      h('div', { class: 'diff-lock' }, ic('lock', 16), '难度设置将在本局游戏中永久生效，开局后无法修改。'),
+      h('div', { class: 'diff-actions' },
+        h('button', { class: 'btn diff-cancel', onclick: () => pop.close() }, '取消'),
+        h('button', { class: 'btn primary diff-go', onclick: function () { pop.close(); start('challenge', profile); } }, ic('play'), '开始挑战')));
+    pop.addEventListener('keydown', function (e) {
+      if (e.key !== 'Escape') return;
+      e.preventDefault(); e.stopPropagation(); pop.close();
+    });
+    pop.addEventListener('close', function () { pop.remove(); });
+    button.after(pop);
+    render();
+    pop.showModal();
+  }
+
   // ======================== 选择地图 ========================
   UI.prototype.showMapSelect = function (selId, tr) {
     const self = this, all = [], added = new Set();
@@ -256,12 +323,12 @@
       // 自由建造选项（v2.2）：起始年份（默认开局年份至史料截止年份，逐年可选）与解锁全图；按地图记住本次选择
     const fo = freeOpts[sel] || (freeOpts[sel] = { year: y0, unlock: false, noTasks: false });
       let poster = null;
-      const start = function (mode) {
+      const start = function (mode, difficulty) {
         snd('build');
         const free = mode === 'free', yr = free ? fo.year : y0, r = poster && poster.getBoundingClientRect();
         self.stageBg(CM.mapThumb(sel, theme), r && r.width > 40 ? r : null);   // 地图画面放大成载入背景
         if (mp.tutorial) CM.newGame({ map: sel, mode: 'free', tutorial: true, name: '新手教程 · ' + mp.data.city });
-        else CM.newGame({ map: sel, mode: mode, name: (free ? '自由建造' : '经营挑战') + ' · ' + mp.data.city + ' ' + yr, startYear: free && yr > y0 ? yr : null, unlockAll: free && fo.unlock, noTasks: free && fo.noTasks });
+        else CM.newGame({ map: sel, mode: mode, difficulty, name: (free ? '自由建造' : '经营挑战') + ' · ' + mp.data.city + ' ' + yr, startYear: free && yr > y0 ? yr : null, unlockAll: free && fo.unlock, noTasks: free && fo.noTasks });
       };
       // 自由建造选项置于顶层，避免被选图面板和手机上的滚动容器裁切。
       const freeParts = function () {
@@ -315,7 +382,10 @@
         return h('div', { class: 'free-wrap' }, btn, pop);
       };
       const modeBtn = function (mode, icon, badge, title, desc, primary) {
-        return h('button', { class: 'map-mode' + (primary ? ' primary' : ''), onclick: function () { start(mode); } },
+        return h('button', { class: 'map-mode' + (primary ? ' primary' : ''), onclick: function () {
+          if (mode === 'challenge') chooseDifficulty(this, mp, start);
+          else start(mode);
+        } },
           h('span', { class: 'badge ' + badge }, ic(icon)), h('span', { class: 'grow' }, h('b', null, title), h('small', null, desc)), ic('chev', 16));
       };
       // 地图画面：标题、标语、难度与标签；底部一行要点（范围、起始、人口、货币；真实城市另列开局 GDP，估算）
@@ -351,8 +421,8 @@
       const acts = h('div', { class: 'ms2-acts' });
       if (mp.tutorial) acts.appendChild(modeBtn('free', 'play', 'b-teal', '开始教程', '主线 15 步、约 15 分钟：规划、管理与经营（不限资金）', true));
       else {
-        const ch = modeBtn('challenge', 'trophy', 'b-gold', '经营挑战', '初始资金 ' + U.fmtMoney(mp.cfg.economy.startFunds, undefined, mp.cfg.money), true);
-        ch.dataset.tip = '新游戏 · 拨款随城市经济变化'; acts.appendChild(ch);
+        const ch = modeBtn('challenge', 'trophy', 'b-gold', '经营挑战', '选择开局难度', true);
+        ch.dataset.tip = '新游戏 · 拨款随城市经济变化'; ch.setAttribute('aria-haspopup', 'dialog'); acts.appendChild(ch);
         acts.appendChild(freeParts());
       }
       acts.appendChild(h('button', { class: 'map-mode sub', disabled: latest ? null : true, 'data-tip': latest ? latest.name + ' · ' + fmtDate(latest) : null, onclick: function () { if (latest) self.loadSlot(latest.slotId, true); } },

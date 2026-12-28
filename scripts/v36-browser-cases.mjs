@@ -14,6 +14,7 @@ export async function checkCities({evaluate:E, until}) {
     assert.ok(heading.includes(title),heading);
     const calls=await E('window.toyRelationCalls || 0');
     await E('document.querySelector(".ms2-stage .map-mode.primary").click();true');
+    await E('document.querySelector("dialog.map-difficulty[open] .diff-go").click();true');
     if (await E('!!window.toy')) await until('(window.toyRelationCalls || 0)>'+calls);
     await until(loaded,240000);
     await E('CM.ui.closeScreen();CM.ui.closePanel(true);CM.game.setSpeed(0);true');

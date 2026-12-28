@@ -26,6 +26,8 @@ export async function runV33Checks({E,send,until,settle,close,tap}) {
   await E('document.querySelector(".ms2-stage .map-mode.primary").scrollIntoView({block:"center"});true');
   await settle();
   await tap('.ms2-stage .map-mode.primary');
+  await settle();
+  await tap('dialog.map-difficulty[open] .diff-go');
   await until('!CM.isLoading() && CM.game?.mapId === "qd" && !CM.game.pending', 240000);
   await close();
   const scenario = await js(() => {

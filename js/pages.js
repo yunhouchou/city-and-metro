@@ -2023,7 +2023,8 @@
     const box = h('div', { class: 'gchain' + (compact ? ' compact' : '') });
     const step = function (label, v, cls) { box.appendChild(h('div', { class: 'gc-step ' + (cls || '') }, h('small', null, label), h('b', { class: 'num' }, v))); };
     step('基础额度', U.fmtMoney(E.grantQuota(y, m)));
-    for (const f of E.grantFactors(y, m)) step(f.kind === 'fisc' ? '财力' : (f.kind === 'sat' ? '满意度' : (f.kind === 'corp' ? '信誉' : f.kind === 'start' ? '起步支持' : f.kind === 'idle' ? '资金沉淀' : '调整')), '×' + f.f.toFixed(2), f.f >= 1.005 ? 'up' : (f.f <= 0.995 ? 'down' : ''));
+    const labels = { difficulty: '开局难度', fisc: '财力', sat: '满意度', corp: '信誉', start: '起步支持', idle: '资金沉淀' };
+    for (const f of E.grantFactors(y, m)) step(labels[f.kind] || '调整', '×' + f.f.toFixed(2), f.f >= 1.005 ? 'up' : (f.f <= 0.995 ? 'down' : ''));
     return box;
   };
 
@@ -2137,7 +2138,7 @@
         h('div', { class: 'ec-row' },
           h('div', null, h('small', null, '占 GDP'), h('b', null, rr ? (rr * 100).toFixed(1) + '%' : '—')),
           h('div', null, h('small', null, (F.y || g.clock.y) + ' 年财力系数'), h('b', { class: (F.f || 1) >= 1 ? 'good' : 'warn' }, '×' + (F.f || 1).toFixed(2))),
-          h('div', null, h('small', null, '地铁资金占比'), h('b', null, !free && L ? ((E.grantQuota(g.clock.y, g.clock.m) * (F.f || 1) * 12) / Math.max(1, L.rev) * 100).toFixed(1) + '%' : '—'))));
+          h('div', null, h('small', null, '地铁资金占比'), h('b', null, !free && L ? ((E.grantQuota(g.clock.y, g.clock.m) * E.difficultyGrantFactor() * (F.f || 1) * 12) / Math.max(1, L.rev) * 100).toFixed(1) + '%' : '—'))));
       el.appendChild(card);
       el.appendChild(h('div', { class: 'note', style: { margin: '4px 2px 8px' } }, '财力系数：每年 1 月按上一年实际与预期财政收入之比确定（×0.70–1.30）。' + (L ? '' : '第一个完整年度结算后开始生效。')));
     }

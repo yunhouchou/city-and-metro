@@ -21,7 +21,7 @@
   // 公开字段供界面、统计与存档读取。实际余额和月结满意度只由经营逻辑写入。
   const balances = new WeakMap();
   function protect(e, mode) {
-    const b = { funds: mode === 'free' ? 0 : CFG.economy.startFunds, capex: 0, sat: CFG.economy.startSat,
+    const b = { funds: mode === 'free' ? 0 : CFG.economy.startFunds * (e.difficulty?.funds ?? 100) / 100, capex: 0, sat: CFG.economy.startSat,
       cashOffset: 0, capOffset: 0, settlement: null, blocked: false };
     balances.set(e, b);
     for (const key of ['funds', 'capex', 'sat']) Object.defineProperty(e, key, {
@@ -75,8 +75,10 @@
     Object.assign(b, snapshot.values, { blocked: b.blocked || snapshot.values.blocked });
   };
 
-  function Economy(mode, y, m) {
+  function Economy(mode, y, m, difficulty) {
     this.mode = mode;
+    // 月结回滚会复制并还原可枚举的账务字段，固定参数不参与回滚。
+    Object.defineProperty(this, 'difficulty', { value: mode === 'challenge' ? CM.Difficulty.resolve(difficulty) : null });
     protect(this, mode);
     this.bonds = [];           // 已发行的债券
     this.bondIssued = {};      // 每年已发行额 { 年份: { local, ct } }
@@ -221,11 +223,13 @@
     if (!R || t <= R.he) return U.interp(CFG.economy.grantBase, t) * (CM.Eras ? CM.Eras.finance(t).grant : 1);
     return U.interp(CFG.economy.grantBase, R.he) * R.f(t);
   };
+  // 只调整每月拨款。债券限额、任务奖励和资金沉淀仍按原城市额度计算。
+  Economy.prototype.difficultyGrantFactor = function () { return (this.difficulty?.grant ?? 100) / 100; };
   Economy.prototype.baseGrantFor = function (y, m) {
     const ym = U.ymIndex(y, m);
     let f = 0.6 + 0.8 * this.sat / 100, mf = 1;
     for (const md of this.mods) if (md.kind === 'grant' && md.until >= ym && (!this.cityAccounts || !md.account)) mf *= md.factor;
-    return this.grantQuota(y, m) * this.fiscalFactor() * this.startGrantFactor(ym) * f * this.rateFactor() * Math.max(CFG.economy.grantModFloor || 0.6, mf) * this.idleFactor(y, m);
+    return this.grantQuota(y, m) * this.difficultyGrantFactor() * this.fiscalFactor() * this.startGrantFactor(ym) * f * this.rateFactor() * Math.max(CFG.economy.grantModFloor || 0.6, mf) * this.idleFactor(y, m);
   };
   // 资金沉淀核减（v4.1 玩家反馈：中后期钱越攒越多）：一般资金结余超过 idle.m0 个月的基础拨款后，拨款与运营补贴逐步核减，
   // 到 idle.m1 个月时只发 idle.floor。把钱用在建设、车队和服务上就不受影响；建设专项资金（债券）不计入
@@ -247,6 +251,7 @@
   Economy.prototype.grantFactors = function (y, m) {
     const ym = U.ymIndex(y, m);
     const list = [];
+    if (this.difficultyGrantFactor() !== 1) list.push({ label: '开局难度', f: this.difficultyGrantFactor(), kind: 'difficulty' });
     if (this.fisc) list.push({ label: '财力系数（' + (this.fisc.y || y) + ' 年预算）', f: this.fiscalFactor(), kind: 'fisc' });
     if(this.startGrantFactor(ym)>1)list.push({label:'开局 36 个月基础支持',f:this.startGrantFactor(ym),kind:'start'});
     list.push({ label: '满意度系数（' + Math.round(this.sat) + '）', f: 0.6 + 0.8 * this.sat / 100, kind: 'sat' });
@@ -696,9 +701,9 @@
     CM.Guangfo.seed(this, saved, source, v => { balances.get(this).funds += v; });
     rebase(this);
   };
-  Economy.restore = function (s, clock) {
+  Economy.restore = function (s, clock, difficulty) {
     const cur = Economy.recoverMonth(s, clock);
-    const e = new Economy(s.mode, cur.y, cur.m);
+    const e = new Economy(s.mode, cur.y, cur.m, difficulty);
     Object.assign(balances.get(e), { funds: s.funds, capex: s.capex || 0, sat: s.sat ?? CFG.economy.startSat, blocked: s.rankBlocked === true });
     Object.assign(e, { fare: Economy.normFare(s.fare), cross: {}, cur, ledger: s.ledger || [], mods: s.mods || [], negMonths: s.negMonths || 0, lowSatMonths: s.lowSatMonths || 0, failed: s.failed || null, satFactors: s.satFactors || null, lastDay: s.lastDay || null,
       bonds: s.bonds || [], bondIssued: s.bondIssued || {}, overdue: s.overdue || 0, overdueParts: s.overdueParts || null, overdueMonths: s.overdueMonths || 0, flow: s.flow || [], bondSeq: s.bondSeq || 1, built: s.built || 0 });

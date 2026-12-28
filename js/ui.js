@@ -3239,7 +3239,18 @@
           volRow('ambVol', 'building', '城市环境音', '车流、人声、水面与鸟鸣，随镜头位置、城区和时段变化')];
       },
       game: function () {
-        return [group('进度'),
+        const d = self.g()?.difficulty, summary = [];
+        if (d) {
+          const en = S.get('language') === 'en';
+          const title = (en ? 'Difficulty · ' : '开局难度 · ') + CM.Difficulty.name(d.id) + (en ? ' (locked)' : '（已锁定）');
+          const detail = en
+            ? `Starting funds ${d.funds}% · Monthly grant ${d.grant}% · Metro habit advantage ${d.habit} min`
+            : `初始资金 ${d.funds}% · 政府月拨款 ${d.grant}% · 地铁习惯时间优势 ${d.habit} 分钟`;
+          const info = row('trophy', title, null, detail);
+          info.classList.add('difficulty-summary');
+          summary.push(info);
+        }
+        return [group('进度'), ...summary,
           row('info', '信息详略', seg('detail', [['simple', '简洁'], ['pro', '专业']]), '简洁：只显示关键数字，详细说明可展开。专业：显示完整信息。'),
           row('save', '自动保存', toggle('autosave'), CM.Settings.get('language') === 'en' ? 'Save after planning, construction, pausing and monthly settlement' : '编辑草案、建设、暂停及每月结算后自动保存'),
           group('时间'),

@@ -16,6 +16,7 @@ export async function checkCities({evaluate:E, until}) {
     const heading=await E('document.querySelector(".ms2-ptx h2").textContent');
     assert.ok(heading.includes(title),heading);
     await E('document.querySelector(".ms2-stage .map-mode.primary").click();true');
+    await E('document.querySelector("dialog.map-difficulty[open] .diff-go").click();true');
     await until(loaded,240000);
     await E('CM.ui.closeScreen();CM.ui.closePanel(true);CM.game.setSpeed(0);true');
     await until('CM.R.frame>0 && !CM.R.scenePaused && (CM.R.v3?.shown || CM.R.ground.size>0)');
