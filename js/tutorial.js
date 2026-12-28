@@ -209,7 +209,7 @@
       sub: [
         { t: '点底部的「绘线」', el: function () { return ui.tbtns.line; }, done: function () { return T().tool === 'line' || chainOn(); } },
         { t: '从空地开始，中途点这座已有车站', at: midStation, done: function () { if (!g.draft) return false; const n = g.draft.net; for (const id in n.stations) if (M.stationLines(n, id).length >= 2) return true; return false; } },
-        { t: '点「完成」结束绘线，再点「确认建设」', el: function () { return ui.toolopts.querySelector('[data-act="build.finish"]') || confirmBtn(); } },
+        { t: '点「完成」结束绘线，再点「确认建设」', el: function () { return ui.mapShell?.actions.querySelector('[data-act="build.finish"]') || ui.toolopts.querySelector('[data-act="build.finish"]') || confirmBtn(); } },
       ] },
     { id: 'gapview', main: true, ch: '读懂城市', title: '回头看服务缺口',
       body: '车站走路 15 分钟能到的地方已经不算缺口，图层上变白了；剩下的红色就是下一条线该去的地方。',

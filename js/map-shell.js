@@ -22,6 +22,10 @@
     if (root.style.getPropertyValue(name) !== v) root.style.setProperty(name, v);
   }
   const view = ui => ui.viewport?.() || { left: 0, top: 0, right: innerWidth, bottom: innerHeight };
+  const touchScreen = () => navigator.maxTouchPoints > 0 || window.matchMedia?.('(any-pointer: coarse)').matches;
+  const tablet = () => touchScreen() && innerWidth >= 700 && innerHeight >= 500;
+  const aimEnabled = ui => CM.Settings.get('buildAim') ??
+    (!CM.Tutorial?.active() && (tablet() || (compact(ui) && ui.tools.tool === 'station')));
   function syncLayout(ui) {
     const m = ui.mapShell, small = compact(ui), open = !ui.top.classList.contains('hidden');
     const tool = ui.tools?.tool || 'select', work = open && tool !== 'select';
@@ -44,14 +48,26 @@
     px('--map-w', width); px('--map-h', height);
     ui.dock.classList.toggle('hidden', !open || (small && (m.options || m.page || (detail && innerWidth <= innerHeight))));
     ui.brDock.classList.toggle('hidden', !open || (small && (m.options || m.page || detail)));
-    const aiming = !!(small && work && !detail && !m.options && !m.page &&
-      tool === 'station' && ui.tools.stationMode !== 'link' && !ui._dvPick);
+    if (work && ui.g() && m.enabled !== aimEnabled(ui)) rebuildOptions(ui);
+    // 宽屏把即时操作合并到五个工具右边，选项面板仅在展开时占用地图高度。
+    const inline = work && width >= 700 && height >= 500 && (touchScreen() || m.enabled);
+    root.classList.toggle('map-inline', inline);
+    root.classList.toggle('map-tools-tight', inline && width / Math.max(1, CM.Settings.scale()) < 1150);
+    if (inline && m.actions.parentNode !== ui.toolbar) ui.toolbar.appendChild(m.actions);
+    if (!inline && work && m.actions.parentNode !== ui.toolopts) ui.toolopts.prepend(m.actions);
+    const aiming = !!(work && ui.tools.aiming() && !detail && !m.options && !m.page);
+    const wasHidden = m.aim.hidden, oldX = m.x, oldY = m.y;
     m.aim.hidden = !aiming;
     if (aiming) {
       // 使用地图可见区域，草案出现前后落点保持不动。
       m.x = v.left + width / 2;
       m.y = v.top + Math.max(68, (height - 72) / 2);
-      m.aim.style.left = m.x + 'px'; m.aim.style.top = m.y + 'px';
+      if (m.x !== oldX) m.aim.style.left = m.x + 'px';
+      if (m.y !== oldY) m.aim.style.top = m.y + 'px';
+    }
+    if (wasHidden !== m.aim.hidden || oldX !== m.x || oldY !== m.y) {
+      if (!aiming) clearAim(ui);
+      ui.R.requestPaint?.('aim');
     }
     if (!open) return;
     const top = ui.top.getBoundingClientRect().bottom;
@@ -186,7 +202,7 @@
         closePopup(ui);
         if (e.target === ui.R.cv) { e.preventDefault(); e.stopPropagation(); }
       }
-      if (m.options && !ui.toolopts.contains(e.target)) {
+      if (m.options && !ui.toolopts.contains(e.target) && !m.actions.contains(e.target)) {
         options(ui, false);
         if (e.target === ui.R.cv) { e.preventDefault(); e.stopPropagation(); }
       }
@@ -203,11 +219,23 @@
     m.actions = h('div', { id: 'mapActions' });
     m.settings = button('map-settings', 'gear', tr('选项', 'Options'), () => options(ui, !m.options));
     m.settings.setAttribute('aria-expanded', 'false');
-    m.place = button('map-place', 'station', tr('在此建站', 'Place here'), () => {
-      const t = ui.tools;
-      if (m.aim.hidden || t.tool !== 'station' || t.ptr || t.drag || t.platDrag || ui.blocking()) return;
-      t.onClick(m.x, m.y, false, false, false, true);
+    m.settings.setAttribute('aria-controls', 'toolopts');
+    m.toggle = button('btn sm map-aim-toggle', 'check', '', () => {
+      CM.Settings.set('buildAim', !m.enabled);
+      options(ui, false);
     });
+    m.place = button('map-place primary', null, tr('在此建站', 'Place here'), () => {
+      const t = ui.tools;
+      if (!t.aiming() || m.aim.hidden || m.options || m.page || t.ptr || t.touches.size || t.drag ||
+          t.platDrag || ui.blocking() || ui.layerPanelOpen() || root.classList.contains('cm-legend-expanded') || !ui.g()) return;
+      const { mod, bend, st } = aimTarget(ui);
+      // 双击刚放下的站不能误触结束绘线，也不能在同一个位置重复落站。
+      if (st && (t.tool === 'station' || st === t.chain)) return;
+      t.onClick(m.x, m.y, mod, false, bend, true);
+      ui.R.requestPaint?.('aim');
+    });
+    m.placeLabel = m.place.querySelector('.lb');
+    m.priceLabel = m.place.appendChild(h('small'));
     m.continuous = true;
     m.repeat = button('map-repeat', 'check', tr('连续', 'Repeat'), () => {
       m.continuous = !m.continuous;
@@ -215,31 +243,120 @@
     });
     m.repeat.setAttribute('aria-pressed', 'true');
     m.caption = h('span', { class: 'map-caption' });
+    CM.Settings.on(k => {
+      if ((k === 'buildAim' || k === 'language') && ui.tools && ui.g()) rebuildOptions(ui);
+    });
   }
-  // 准星随地图移动。双城造价不同，按当前落点估价，变化时才改文字。
-  function updatePlacementPrice(ui) {
-    const m = ui.mapShell, t = ui.tools, g = ui.g();
-    const w = !m.aim.hidden && CM.Juris?.on() ? t.world(m.x, m.y, t.buildH()) : null;
-    const factor = w ? CM.Juris.costAt(g.city, w.x, w.y, g.clock.y) : 1;
-    const price = CM.Metro.stationCost(t.buildType, t.stationSize, g.clock.y, t.platLen, t.platForm) * factor;
-    if (m.placePrice !== price) {
-      m.placePrice = price;
-      m.priceLabel.textContent = '≈ ' + CM.U.fmtMoney(price);
+  function rebuildOptions(ui) {
+    ui._toKey = null;
+    ui.renderToolOpts();
+  }
+  function clearAim(ui) {
+    const t = ui.tools;
+    if (t?.cursor?.aim) {
+      t.cursor = t.hint = t.hover = t.snapPt = t.portalHover = null;
+      t.cursorOut = true;
     }
+    ui.mapShell.quote = null;
   }
+  function aimTarget(ui) {
+    const t = ui.tools, m = ui.mapShell;
+    const mod = t.tool === 'line' && t.pointMode === 'virtual', bend = t.tool === 'line' && t.pointMode === 'bend';
+    return { ...t.buildTarget(m.x, m.y, mod, bend), mod, bend };
+  }
+  // 走地图本身的绘制时机。镜头已完成投影，本帧报价与地图虚线使用同一份曲线。
+  P.updateBuildAim = function () {
+    const m = this.mapShell, t = this.tools;
+    if (m.aim.hidden || m.options || this.layerPanelOpen() || root.classList.contains('cm-legend-expanded')) {
+      clearAim(this);
+      return;
+    }
+    const { w, st, seg, snap, portal, mod, bend } = aimTarget(this);
+    t.cursor = { aim: true, sx: m.x, sy: m.y, x: w.x, y: w.y, mod, bend };
+    t.cursorOut = false;
+    t.snapPt = snap;
+    t.portalHover = portal?.f.id || null;
+    t.hover = st ? { kind: 'station', id: st } : seg ? { kind: 'seg', id: seg } : null;
+    const line = t.tool === 'line', drawing = line && !!t.chain, same = st && st === t.chain;
+    const g = this.g();
+    const key = [w.x, w.y, st, seg, t.portalHover, g.city.version, g.netVersion, g.clock.y, g.clock.m].join('|');
+    if (m.quote?.key === key) { t.hint = m.quote.tip; return t.hint?.preview; }
+    let label, sub, cost, tip = null, blocked = false;
+    if (same || (st && !line)) {
+      label = tr('移动地图', 'Move map');
+      sub = same ? tr('对准下一站', 'Aim at next stop') : tr('此处已有车站', 'Existing station');
+      blocked = true;
+    } else if (line && !drawing && st) {
+      label = tr('从此站起线', 'Start from here');
+      sub = t.net().stations[st].name;
+    } else if (!drawing && mod) {
+      label = tr('插入虚拟节点', 'Insert node');
+      sub = seg ? tr('已对准轨道', 'On track') : tr('请对准轨道', 'Aim at track');
+      blocked = !seg;
+    } else {
+      if (drawing) {
+        tip = t.linePreviewTip(w, st, seg, mod || bend, false);
+        cost = tip?.cost;
+        label = bend ? tr('添加转弯点', 'Add bend') : mod && !st ? tr('连接虚拟节点', 'Add node') :
+          st ? tr('连接此站', 'Connect stop') : seg ? tr('插站并连接', 'Insert & link') : tr('建站并连线', 'Build & link');
+        if (tip?.lenM != null) sub = CM.U.fmtKm(tip.lenM);
+        else if (tip) { label = tip.title; sub = tip.lines[0]; }
+      } else {
+        label = line ? tr('在此起线', 'Start here') : seg ? tr('在此插站', 'Insert stop') : tr('在此建站', 'Place here');
+        cost = t.stationQuote(w, seg, line);
+      }
+      if (!st && !seg && !mod && !bend && (!drawing || tip?.preview)) {
+        const chk = t.siteCheck(w);
+        if (!chk.ok) {
+          blocked = true;
+          label = tr('此处不能建站', 'Invalid site');
+          if (!drawing) sub = CM.I18n?.text(chk.msg) || chk.msg;
+        }
+      }
+      if (Number.isFinite(cost) && (!blocked || drawing)) sub = (sub ? sub + ' · ' : '') + '≈ ' + CM.U.fmtMoney(cost);
+    }
+    t.hint = tip;
+    m.quote = { key, tip };
+    const bad = !!tip?.bad || (blocked && !st);
+    m.aim.classList.toggle('bad', bad);
+    m.place.classList.toggle('warning', bad);
+    if (m.place.disabled !== blocked) m.place.disabled = blocked;
+    if (m.placeLabel.textContent !== label) m.placeLabel.textContent = label;
+    if (m.priceLabel.textContent !== (sub || '')) m.priceLabel.textContent = sub || '';
+    const title = [label, sub].filter(Boolean).join(' · ');
+    if (m.place.getAttribute('aria-label') !== title) m.place.setAttribute('aria-label', title);
+    return tip?.preview;
+  };
   function updateTool(ui) {
     const m = ui.mapShell, t = ui.tools, el = ui.toolopts;
-    if (!t || el.classList.contains('hidden') || !ui.g() || el.contains(m.actions)) return;
+    if (!t || el.classList.contains('hidden') || !ui.g()) {
+      m.aiming = false;
+      m.actions.remove(); m.anchor = null; clearAim(ui);
+      return;
+    }
+    const anchor = el.querySelector('.to-grp, .to-hint');
+    if (anchor && m.anchor === anchor) return;
+    m.anchor = anchor;
+    clearAim(ui);
     const station = t.tool === 'station' && t.stationMode !== 'link';
     const line = t.tool === 'line';
-    const items = [m.settings];
-    if (station) {
-      m.place.querySelector('.lb').textContent = tr('在此建站', 'Place here');
-      m.priceLabel = m.place.querySelector('small') || m.place.appendChild(h('small'));
-      m.placePrice = null;
-      updatePlacementPrice(ui);
-      items.push(m.repeat, m.place);
+    m.enabled = aimEnabled(ui);
+    m.aiming = (station || line) && m.enabled;
+    if (station || line) {
+      m.toggle.setAttribute('aria-pressed', String(m.enabled));
+      const label = tr('瞄准镜', 'Crosshair') + ' · ' + (m.enabled ? tr('开', 'On') : tr('关', 'Off'));
+      m.toggle.querySelector('.lb').textContent = label;
+      m.toggle.setAttribute('aria-label', label);
+      el.prepend(m.toggle);
+      if (m.aiming) {
+        const hint = el.querySelector('.to-hint');
+        if (hint) hint.textContent = tr('拖动地图对准位置，点蓝色按钮加入草案', 'Move the map, then use the blue button to add to your draft.');
+        ui.setTooltip(null);
+      }
     }
+    const items = [m.settings];
+    if (station && m.aiming) items.push(m.repeat);
+    if (m.aiming) items.push(m.place);
     if (line) {
       const bend = el.querySelector('[data-point="bend"]'), undo = el.querySelector('[data-bend-undo]');
       const finish = el.querySelector('[data-act="build.finish"]');
@@ -248,7 +365,7 @@
       if (finish) items.push(finish);
     }
     const labels = {
-      station: t.linkFrom ? tr('点另一座车站', 'Pick next stop') : tr('选择通道起点', 'Pick first stop'),
+      station: station ? tr('点空地建站', 'Tap to build') : t.linkFrom ? tr('点另一座车站', 'Pick next stop') : tr('选择通道起点', 'Pick first stop'),
       line: tr('点空地或车站起线', 'Choose a starting point'),
       edit: tr('修改 · 点选或拖动', 'Edit · tap or drag'),
       measure: tr('测距 · 依次选点', 'Measure · tap points'),
@@ -256,10 +373,12 @@
     };
     const multi = el.querySelector('.toy-touch-multi');
     if (multi) items.push(multi);
-    if (!station && !(line && t.chain)) {
+    if (!m.aiming && !(line && t.chain)) {
       m.caption.textContent = labels[t.tool] || ''; items.push(m.caption);
     }
-    m.actions.replaceChildren(...items); el.prepend(m.actions);
+    m.actions.replaceChildren(...items);
+    if (m.actions.parentNode !== ui.toolbar) el.prepend(m.actions);
+    ui.R.requestPaint?.('aim');
     refresh(ui);
   }
   const build = P.buildChrome;
@@ -270,8 +389,7 @@
     installNav(this, m); installDrawer(this, m); installBuild(this, m);
     // 顶层按钮在读入玩家语言设置前已创建。切换语言时同步可见名称与读屏标签。
     const localizeButtons = () => {
-      for (const [el, cn, en] of [[m.settings, '选项', 'Options'],
-        [m.repeat, '连续', 'Repeat'], [m.place, '在此建站', 'Place here']]) {
+      for (const [el, cn, en] of [[m.settings, '选项', 'Options'], [m.repeat, '连续', 'Repeat']]) {
         const label = tr(cn, en);
         el.querySelector('.lb').textContent = label;
         el.setAttribute('aria-label', label);
@@ -295,7 +413,6 @@
   after('tick', function () {
     const m = this.mapShell;
     if (!this.g() || !root.classList.contains('map-compact')) return;
-    if (!m.aim.hidden && m.priceLabel && this.tools?.tool === 'station' && CM.Juris?.on()) updatePlacementPrice(this);
     const d = this.g().clock;
     const s = d.y + '/' + d.m + '/' + d.d;
     if (m.date !== s) { m.date = s; this.pills.date.el.dataset.briefDate = s; }
@@ -320,6 +437,7 @@
   after('attachGame', function () { closePopup(this); options(this, false); refresh(this); });
   after('onToolChange', function () {
     closePopup(this); options(this, false);
+    if (this.tools.aiming() && this.stack.length) this.closePanel(true);
     refresh(this);
   });
   after('renderToolOpts', function () { updateTool(this); });
@@ -349,7 +467,7 @@
     const action = T[key];
     T[key] = function () {
       const m = this.ui.mapShell;
-      if (!m || m.continuous || this.tool !== 'station' || this.stationMode === 'link') return action.apply(this, arguments);
+      if (!m || m.continuous || this.tool !== 'station' || !this.aiming()) return action.apply(this, arguments);
       const before = this.game()?.draft?.ver;
       const result = action.apply(this, arguments);
       if (this.game()?.draft && this.game().draft.ver !== before) this.setTool('select');

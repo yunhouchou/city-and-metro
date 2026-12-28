@@ -90,7 +90,7 @@
     cv.addEventListener('dblclick', function (e) { self.onDbl(e); });
     const previewPointInput = function (e) {
       const cur = self.cursor;
-      if (self.tool !== 'line' || !cur || self.cursorOut || self.ptr || !self.game() || self.ui.blocking()) return;
+      if (self.tool !== 'line' || !cur || self.cursorOut || self.ptr || !self.game() || self.ui.blocking() || self.aiming()) return;
       if (!/^(Control|Meta|Shift|Alt)$/.test(e.key) || e.repeat) return;
       const point = self.pointInput(e);
       self.updateHover(cur.sx, cur.sy, point === 'virtual', point === 'bend');
@@ -203,6 +203,8 @@
     if (e.button === 1) { this.ptr.pan = true; e.preventDefault(); return; }
     if (this.R.is3D() && (e.button === 2 || (e.button === 0 && e.altKey))) { this.ptr.orbit = true; return; }
     if (g.pending || this.ptr.batch) return;
+    // 准星模式下只移动地图。尤其不能在慢速拖动时触发长按拉站台或线路手柄。
+    if (e.button === 0 && this.aiming()) { this.ptr.pan = this.ptr.aimPan = true; return; }
     if (e.button === 0 && e.shiftKey && this.tool === 'demolish' && !g.jumping && !g.pending) { this.ptr.box = true; return; }   // 拆除工具：Shift + 拖动框选
     // 延长手柄：进入绘线，拖到目标位置松开即连线（只点击则从该端点开始逐站绘制）
     const point = this.pointInput(e);
@@ -262,6 +264,7 @@
       this.ptr.x = e.clientX; this.ptr.y = e.clientY;
       if (this.ptr.orbit && this.ptr.moved) { this.cursor = null; this.hover = null; this.ui.setTooltip(null); return; }
     }
+    if (this.ptr?.aimPan || this.aiming()) return;
     if (g.pending || this.ptr?.settling || (this.ptr?.pan && e.pointerType === 'touch')) {
       this.hover = this.cursor = null; this.ui.setTooltip(null); return;
     }
@@ -294,6 +297,7 @@
     }
     if (p.plat) { clearTimeout(p.plat.timer); this.ui.setTooltip(null); }
     this.ptr = null;
+    if (p.aimPan) return;
     if (this.platDrag) { this.platDragTo(e.clientX, e.clientY, e.altKey); this.platFinish(); return; }
     if (this.drag) {
       if (p.moved && (p.x !== e.clientX || p.y !== e.clientY)) this.dragTo(e.clientX, e.clientY, e.shiftKey);
@@ -417,7 +421,7 @@
   };
   // 手机连续建站时只高亮新站。再次点站仍可查看详情，教程保留原本的引导流程。
   Tools.prototype.selectNewStation = function (id) {
-    const ui = this.ui, compact = ui.compact() && !this.game().tutorial;
+    const ui = this.ui, compact = (ui.compact() || this.aiming()) && !CM.Tutorial?.active();
     if (compact && ui.topIs(['station', 'line', 'road', 'zone', 'facility'])) ui.closePanel(true);
     ui.select({ kind: 'station', id: id }, compact);
   };
@@ -538,6 +542,10 @@
   };
   Tools.prototype.pickingBatch = function () {
     return typeof this.ui.batchPick === 'function' && this.ui.topIs(['batch']);
+  };
+  Tools.prototype.aiming = function () {
+    return !!this.ui.mapShell?.aiming && !this.pickingBatch() && !this.ui._dvPick &&
+      (this.tool === 'line' || (this.tool === 'station' && this.stationMode !== 'link'));
   };
   Tools.prototype.updateHover = function (sx, sy, mod, bend) {
     const g = this.game(), R = this.R;
@@ -835,13 +843,50 @@
   };
   Tools.prototype.drawNameTag = function (ctx, R, x, y, h, bad) {
     const name = this.previewName(x, y); if (!name) return;
-    const q = R.P(x, y, h), w = tag(ctx, q.x, q.y + 22, name, bad ? 'rgba(214,48,49,0.92)' : 'rgba(31,42,58,0.88)');
-    this.tagRect = { x0: q.x - w / 2 - 4, y0: q.y + 7, x1: q.x + w / 2 + 4, y1: q.y + 37 };   // 悬停提示避开这块（UI.placeTip）
+    const q = R.P(x, y, h), top = q.y + (this.aiming() ? 37 : 22);
+    const w = tag(ctx, q.x, top, name, bad ? 'rgba(214,48,49,0.92)' : 'rgba(31,42,58,0.88)');
+    this.tagRect = { x0: q.x - w / 2 - 4, y0: top - 15, x1: q.x + w / 2 + 4, y1: top + 15 };
   };
   Tools.prototype.intercityPlan = function (w, st, seg, mod, bend) {
     if (!CM.DATA.cityLink?.frontier || st || seg || mod || bend || w.intercity || w.portal) return null;
     const net = this.net();
     return CM.CityLink.plan(this.game(), net, net.stations[this.chain], this.bends, w, this.buildType, this.siteOpt(), Math.max(0.18, Math.min(1.2, 12 / (this.R.z || 12))));
+  };
+  // 插站按轨道上的投影点估算，和 splitSegment 使用同一条曲线。
+  function infillPoint(t, w, seg) {
+    if (!seg) return w;
+    const pts = M.segGeom(t.net(), seg, t.game().city).pts;
+    U.distToPoly(w.x, w.y, pts);
+    const a = pts[U._i], b = pts[U._i + 1], k = U._t;
+    return a && b ? { x: a[0] + (b[0] - a[0]) * k, y: a[1] + (b[1] - a[1]) * k } : w;
+  }
+  // 只估算本次新增的建设费。完整草案另行核算拆迁、配车与既有线形调整。
+  function stationEstimate(t, w, seg, forLine) {
+    const g = t.game(), net = t.net(), y = g.clock.y, city = g.city;
+    const type = seg ? seg.type : t.buildType, size = t.stationSize;
+    const local = CM.Juris?.costAt(city, w.x, w.y, y) ?? 1;
+    const lineK = M.sysStationTypeK(M.sysOf(forLine ? t.drawSysLine() : null), t.buildType);
+    let k = lineK;
+    if (seg && CFG.systems) {
+      k = M.sysStationTypeK(M.sysOf(net.lines[seg.line]), type);
+      for (const co of M.coTrackSegs(net, seg)) {
+        k = Math.max(k, M.sysStationTypeK(M.sysOf(net.lines[net.segments[co.id].line]), type));
+      }
+      if (forLine && t.chain) k = Math.max(k, lineK);
+    }
+    const c = city.cellAt(w.x, w.y);
+    const env = c >= 0 && city.regions[city.region[c]]?.scenic ? M.envStationFee(type, size, y) : 0;
+    const pf = t.platForm === M.defPf(t.buildType) ? null : t.platForm;
+    let cost = M.stationCost(type, size, y, t.platLen, pf) * k * local + env + M.heritageStationFee(city, w.x, w.y, type, size, y);
+    if (forLine && t.chain && type !== t.buildType) {
+      cost += M.stationCost(t.buildType, size, y) * (CFG.metro.levelFactor || 0.6) * lineK * local;
+    }
+    return { cost, env };
+  }
+  Tools.prototype.stationQuote = function (w, seg, forLine = false) {
+    const track = seg && this.net().segments[seg];
+    if (seg && !track) return null;
+    return stationEstimate(this, infillPoint(this, w, track), track, forLine).cost;
   };
   Tools.prototype.linePreviewTip = function (w, st, seg, mod, bend) {
     const cross = this.intercityPlan(w, st, seg, mod, bend);
@@ -866,19 +911,29 @@
     }
     const A = net.stations[this.chain];
     if (!A) return null;
-    let end = [w.x, w.y], newSt = true;
-    if (st) { end = [net.stations[st].x, net.stations[st].y]; newSt = false; }
+    const track = !st && seg && net.segments[seg], newSt = !st;
+    const site = st ? net.stations[st] : infillPoint(this, w, track);
+    const end = [site.x, site.y];
     const pv = this.previewGeom(end, st || null, mod && !st);
     const geo = pv.geo;
-    const Ls = this.drawSysLine(), SYs = M.sysOf(Ls);   // 双制式（v3.6）：预览造价按所画线路的制式折算
+    const Ls = this.drawSysLine();
     let cost = pv.host ? 0 : M.trackCost(geo, this.buildType, g.clock.y, M.sysTrackK(Ls, this.buildType));
-    if (newSt && !mod && !seg) cost += M.stationCost(this.buildType, this.stationSize, g.clock.y) * M.sysStationTypeK(SYs, this.buildType) * (CM.Juris?.costAt(g.city, end[0], end[1], g.clock.y) ?? 1);   // 车站倍数可按建设方式分别写
-    // 风景区环境保护费（v2.2）：与施工方案同一算法计入预览造价，并单独列出
-    const endC = g.city.cellAt(end[0], end[1]);
+    const station = newSt && !mod ? stationEstimate(this, site, track, true) : null;
     const envT = pv.host ? 0 : M.envTrackFee(geo, this.buildType, g.clock.y);
-    const envS = newSt && !mod && !seg && endC >= 0 && g.city.regions[g.city.region[endC]].scenic ? M.envStationFee(this.buildType, this.stationSize, g.clock.y) : 0;
-    const herS = newSt && !mod && !seg ? M.heritageStationFee(g.city, end[0], end[1], this.buildType, this.stationSize, g.clock.y) : 0;
-    cost += envT + envS + herS;
+    const envS = station?.env || 0;
+    cost += envT + (station?.cost || 0);
+    if (!pv.host) {
+      const grade = M.speedGrade(net.lines[this.lineChoice] || { ...Ls, speed: this.newLineSpeed });
+      if (grade.track > 0) cost += geo.lenM / 1000 * CFG.cost.trackPerKm[this.buildType] * grade.track * M.costIndex(g.clock.y);
+      // 只在第一次跨层接入时增设站台，已有同层站台直接复用。
+      for (const s of st && st !== this.chain ? [A, site] : [A]) {
+        if (s.v || s.type === this.buildType || Object.values(s.lv || {}).includes(this.buildType)) continue;
+        const served = M.stationLines(net, s.id);
+        if (!served.length || served.includes(this.lineChoice)) continue;
+        const k = M.sysStationTypeK(M.sysOf(Ls), this.buildType) * (CM.Juris?.costAt(g.city, s.x, s.y, g.clock.y) ?? 1);
+        cost += M.stationCost(this.buildType, s.size, g.clock.y) * (CFG.metro.levelFactor || 0.6) * k;
+      }
+    }
     const lines = pv.host ? ['沿用 ' + (net.lines[pv.host.line] ? net.lines[pv.host.line].name : '') + ' 的既有轨道（共线运营），不另收建设费', '需要单独建轨道时，先 Ctrl+点击放一个虚拟节点']
       : ['长度 ' + U.fmtKm(geo.lenM) + (geo.waterM > 1 ? '，' + (this.buildType === 'underground' ? '越江隧道 ' : '跨江桥梁 ') + U.fmtKm(geo.waterM) : '') + ' · 约 ' + U.fmtMoney(cost)];
     let bad = false;
@@ -893,15 +948,15 @@
     if (!pv.host && (geo.herM > 1 || geo.guardM > 1)) { if (ty !== 'underground') { lines.push((geo.herHit && geo.herHit[3] === 2 ? '经过「' : '经过历史城区「') + (geo.herHit ? geo.herHit[2] : '') + '」：只能走地下'); bad = true; } else lines.push((geo.herHit && geo.herHit[3] === 2 ? '穿过「' : '穿过历史城区「') + (geo.herHit ? geo.herHit[2] : '') + '」' + U.fmtKm((geo.herM || 0) + (geo.guardM || 0)) + '：隧道要避开古建基础，造价已提高'); }
     if (envT + envS > 0) lines.push(this.envNote(envT ? geo.hillM : 0, envT + envS, envS > 0));
     if (geo.protM > 1 && ty !== 'underground') { lines.push('穿越受保护建筑：' + geo.protNames.join('、')); bad = true; }
-    const toPortal = CM.Fac.isPortalStation(A) || (st && CM.Fac.isPortalStation(net.stations[st]));   // 接驳口区段可穿过尚未开放的区域
+    const toPortal = w.portal || CM.Fac.isPortalStation(A) || (st && CM.Fac.isPortalStation(net.stations[st]));   // 接驳口区段可穿过尚未开放的区域
     const lockedHit = geo.locked.filter(function (l) { return !toPortal || l.open == null; });
     if (lockedHit.length) { lines.push('经过未开放区域：' + lockedHit[0].name); bad = true; }
     const minRdraw = this.drawMinRadius(); if (isFinite(geo.minRadiusM) && geo.minRadiusM < minRdraw) { lines.push('弯道过急：半径约 ' + Math.round(geo.minRadiusM) + ' m（最小 ' + minRdraw + ' m），可在中途 Ctrl+点击放虚拟节点放缓弯道'); bad = true; }
     const turnMax = this.curveMode === 'smooth' ? CFG.metro.maxTurnArcDeg : CFG.metro.maxTurnAtStationDeg;
     if (!M.isVirt(A) && pv.turn > turnMax) { lines.push('在「' + A.name + '」处转向约 ' + Math.round(pv.turn) + '°（最大 ' + turnMax + '°）'); bad = true; }
-    if (newSt && !mod && !st && !seg) { const chk = M.checkSite(g.city, w.x, w.y, this.buildType, this.siteOpt()); if (!chk.ok) { lines.push(chk.msg); bad = true; } }
+    if (newSt && !mod && !st && !seg) { const chk = this.siteCheck(w); if (!chk.ok) { lines.push(chk.msg); bad = true; } }
     if (newSt && !mod && !st && !seg && !bad) lines.push('按住片刻再拖动：拖出站台走向和长度');
-    return { title: st ? '连接到「' + net.stations[st].name + '」' : (seg ? (mod ? '连接并在该轨道上插入虚拟节点' : '连接并在该轨道上新建换乘站') : (mod ? '放置虚拟节点并连接' : '新建车站并连接')), lines: lines, bad: bad };
+    return { title: st ? '连接到「' + net.stations[st].name + '」' : (seg ? (mod ? '连接并在该轨道上插入虚拟节点' : '连接并在该轨道上新建换乘站') : (mod ? '放置虚拟节点并连接' : '新建车站并连接')), lines, bad, lenM: geo.lenM, cost, preview: pv };
   };
   // 预览：与正式建设相同的线形规则（站台直线段、与既有线路切线连续）
   // stId：目标为既有车站时，两站之间已有其他线路的轨道且未加转弯点，则沿用该轨道（共线运营）
@@ -967,6 +1022,24 @@
   };
 
   // ---------------- 点击 ----------------
+  // 准星报价、图上虚线和最终落点共用拾取顺序，包括换乘站、接驳口和网格。
+  Tools.prototype.buildTarget = function (sx, sy, mod, bend, w = this.world(sx, sy, this.buildH())) {
+    const R = this.R;
+    let st = bend ? null : R.pickBuildStation(sx, sy);
+    let seg = st || bend ? null : R.pickSegment(sx, sy);
+    if (seg && !this.net().segments[seg]) seg = null;
+    const portal = !mod && !bend ? this.portalPick(sx, sy, st) : null;
+    let snap = null;
+    if (portal) {
+      seg = null; st = portal.sid;
+      if (!st) w = { x: portal.x, y: portal.y, portal: portal.f.id };
+    } else if (this.snapWanted(st, seg, mod || bend)) {
+      const r = this.snapPick(w, mod || bend);
+      if (r?.st) { st = r.st; seg = null; }
+      else if (r) { snap = r.sp; w = { x: snap.x, y: snap.y }; }
+    }
+    return { w, st, seg, snap, portal };
+  };
   Tools.prototype.onClick = function (sx, sy, mod, multiKey, bend, touch = false) {
     if (this.game()?.pending || this.game()?.jumping) return;
     const g = this.game(), R = this.R;
@@ -985,19 +1058,12 @@
     let w = this.world(sx, sy, this.buildH());
     if (this.ui._dvPick && CM.DevelopmentUI.pick(this.ui, g, w)) return;
     const building = this.tool === 'line' || this.tool === 'station';
-    let st = bend ? null : building ? R.pickBuildStation(sx, sy) : R.pickStation(sx, sy);
-    let seg = st || bend ? null : R.pickSegment(sx, sy);
-    if (seg && !this.net().segments[seg]) seg = null;
-    // 地图外设施的接驳口：吸附到接驳口（已有接驳口车站时连接该站）
-    const portal = !mod && !bend ? this.portalPick(sx, sy, st) : null;
-    if (portal) {
-      seg = null; st = portal.sid;
-      if (!st) w = { x: portal.x, y: portal.y, portal: portal.f.id };
-    }
-    if (!w.portal && this.snapWanted(st, seg, mod || bend)) {
-      const r = this.snapPick(w, mod || bend);
-      if (r && r.st) { st = r.st; seg = null; }
-      else if (r) w = { x: r.sp.x, y: r.sp.y };
+    let st, seg;
+    if (building) ({ w, st, seg } = this.buildTarget(sx, sy, mod, bend, w));
+    else {
+      st = R.pickStation(sx, sy);
+      seg = st ? null : R.pickSegment(sx, sy);
+      if (seg && !this.net().segments[seg]) seg = null;
     }
     const ui = this.ui;
     // 多选：Ctrl / Shift + 点击车站或轨道（选择、修改工具）
@@ -1079,7 +1145,7 @@
         break;
       }
     }
-    this.updateHover(sx, sy, mod, bend);
+    if (!this.aiming()) this.updateHover(sx, sy, mod, bend);
   };
   Tools.prototype.lineClick = function (w, st, seg, mod, bend) {
     const g = this.game(), ui = this.ui, self = this;
@@ -1272,7 +1338,7 @@
     const g = this.game(), sel = this.ui.selection, R = this.R;
     const out = [];
     // 绘线工具（v2.3）：刚画好的那一段也显示控制点，直接拖动调弯，不必切换到修改工具
-    const lineMode = !!g && this.tool === 'line' && !!this.lastSeg;
+    const lineMode = !!g && this.tool === 'line' && !!this.lastSeg && !this.aiming();
     if (!g || (this.tool !== 'edit' && !lineMode) || (!sel && !lineMode)) return out;
     const net = this.net();
     const addSeg = function (sid) {
@@ -1665,6 +1731,8 @@
     // 本批高亮独立于普通多选，不能触发拆除预览，也不叠加整份草案的冲突。
     if (this.pickingBatch()) return drawSelection(ctx, R, net, this.ui.batchHighlight);
     if (this.tool === 'measure') this.drawMeasure(ctx, R);
+    const aimed = this.aiming();
+    const preview = aimed && this.ui.updateBuildAim();
     const cur = this.cursor;
     this.drawLockHover(ctx, R, performance.now());
     // 拖动车站到另一座车站旁：目标车站外画一圈并提示松开可合并为换乘站
@@ -1680,7 +1748,7 @@
       }
     }
     // 网格吸附：缩放后间隔会变，按当前鼠标位置重新取交叉点，并画出淡色十字
-    if (cur && !this.drag && !this.portalHover && this.snapWanted(this.hover && this.hover.kind === 'station', this.hover && this.hover.kind === 'seg', cur.mod || cur.bend)) {
+    if (!aimed && cur && !this.drag && !this.portalHover && this.snapWanted(this.hover && this.hover.kind === 'station', this.hover && this.hover.kind === 'seg', cur.mod || cur.bend)) {
       const r = this.snapPick(this.world(cur.sx, cur.sy, this.buildH()), cur.mod || cur.bend), sp = r && r.sp;
       this.snapPt = sp || null; if (sp) { cur.x = sp.x; cur.y = sp.y; }
     }
@@ -1701,10 +1769,10 @@
         ctx.lineTo(q.x, q.y); ctx.stroke(); ctx.restore();
       }
     }
-    if (this.tool === 'line' && this.chain && net.stations[this.chain] && cur && !this.platDrag) {
+    if (this.tool === 'line' && this.chain && net.stations[this.chain] && cur && !this.platDrag && !(aimed && this.hover?.id === this.chain)) {
       const st = this.hover && this.hover.kind === 'station' ? net.stations[this.hover.id] : null;
       const end = st ? [st.x, st.y] : [cur.x, cur.y];
-      const pv0 = this.previewGeom(end, st ? st.id : null, cur.mod && !st), geo = pv0.geo, hb = R.trackH(pv0.host ? pv0.host.type : this.buildType);
+      const pv0 = preview || this.previewGeom(end, st ? st.id : null, cur.mod && !st), geo = pv0.geo, hb = R.trackH(pv0.host ? pv0.host.type : this.buildType);
       const lid = this.lineChoice;
       const col = net.lines[lid] ? AX.line(net.lines[lid]) : this.nextLineColor();
       ctx.lineJoin = 'round'; ctx.lineCap = 'round';

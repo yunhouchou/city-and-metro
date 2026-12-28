@@ -70,7 +70,6 @@
   color:var(--accent); background:var(--accent-soft);
 }
 #mapActions > .map-repeat:not([aria-pressed=true]) .ico { visibility:hidden; }
-:root.map-shell #mapActions > .map-place { display:none; }
 :root.map-shell #mapActions > [data-act="build.finish"] { background:var(--accent); color:white; }
 .map-caption { color:var(--muted); line-height:1.3; padding:0 6px; }
 :root.map-shell[data-map-tool=demolish] .map-caption { color:var(--bad); }
@@ -242,14 +241,69 @@
 :root.map-compact #app #mapActions { justify-content:space-evenly; }
 :root.map-compact #app #mapActions > button { min-width:42px; height:42px; padding:1px 7px; flex-shrink:0; }
 :root.map-compact #app #mapActions > .map-settings { flex-direction:column; gap:2px; font-size:10px; }
-:root.map-compact #app #mapActions > .map-place {
-  display:flex; flex-direction:column; padding:0 8px; flex:1 1 auto;
-  gap:0; color:white; background:var(--grad); line-height:1.3; overflow:hidden;
-}
-:root.map-compact #app #mapActions > .map-place .ico { display:none; }
-:root.map-compact #app #mapActions > .map-place small { font-size:10px; }
-:root.map-compact.map-options #app #mapActions > .map-place { display:none; }
+:root.map-compact:not(.map-inline) #app #mapActions > .map-place { flex:1 1 auto; }
 :root.map-compact #app #mapActions .map-caption { flex:1; text-align:center; }
+
+/* iPad 横竖屏共用一排操作。原五个工具保持等宽，最右边始终是选项。 */
+:root.map-shell.map-inline #app #toolbar {
+  --tool-w:clamp(47px,calc((var(--map-w) / var(--uiz,1) - 835px) / 6),68px);
+  display:grid; grid-template-columns:repeat(5,var(--tool-w)) auto;
+  width:max-content; max-width:none; align-items:center;
+  left:calc((var(--map-x) + var(--map-w) / 2) / var(--uiz,1)); right:auto; transform:translateX(-50%);
+}
+:root.map-inline.map-compact #app #toolbar { left:calc(var(--map-x) + var(--map-w) / 2); }
+:root.map-inline #app #toolbar > .tbtn { width:var(--tool-w); }
+:root.map-inline #app #toolbar #mapActions {
+  width:auto; border-left:1px solid var(--line); padding-left:5px; gap:4px;
+}
+:root.map-inline #app #mapActions > button { height:49px; min-width:44px; padding:3px 8px; border-radius:12px; }
+:root.map-inline #app #mapActions > .map-settings {
+  order:10; flex-direction:column; gap:4px; padding-inline:4px; width:var(--tool-w); font-size:12px;
+}
+:root.map-inline #app #mapActions > .map-settings .ico { width:20px; height:20px; }
+:root.map-inline #app #mapActions .map-caption,
+:root.map-inline #app #buildStack #toolopts:not(.map-open) { display:none; }
+:root.map-shell #app #mapActions > button.map-place {
+  display:flex; flex-direction:column; gap:2px; min-width:0; padding:3px 6px; overflow:hidden;
+  color:white; background:var(--grad); font-size:14px; line-height:1.2; font-variant-numeric:tabular-nums;
+}
+:root.map-shell #app #mapActions > button.map-place :is(.lb,small) {
+  max-width:100%; overflow:hidden; text-overflow:ellipsis; white-space:nowrap;
+}
+:root.map-shell #app #mapActions > button.map-place small { font-size:11px; font-weight:500; }
+:root.map-inline #app #mapActions > button.map-place { width:176px; flex:none; }
+:root.map-shell #app #mapActions > button.map-place.warning { background:var(--bad); }
+:root.map-shell #app #mapActions > button.map-place:disabled {
+  background:var(--accent-soft); color:var(--text); opacity:1; cursor:default;
+}
+:root.map-shell #app #mapAim.bad { --accent:var(--bad); }
+:root.map-shell #app #toolopts .map-aim-toggle {
+  min-height:40px; white-space:nowrap; border:1px solid var(--line); color:var(--muted);
+}
+:root.map-shell #app #toolopts .map-aim-toggle[aria-pressed=true] {
+  background:var(--accent-soft); color:var(--accent); border-color:currentColor;
+}
+:root.map-shell #app #toolopts .map-aim-toggle[aria-pressed=false] .ico { display:none; }
+:root.map-shell.map-options #app #mapActions > button.map-place { pointer-events:none; opacity:.5; }
+:root.map-shell:is(.cm-map-detail,.cm-layers-open,.cm-legend-expanded,.map-popover) #app #mapActions > button.map-place { display:none; }
+:root.map-shell.map-options:not(.map-inline) #app #mapActions > button.map-place { display:none; }
+:root.map-tools-tight #app .br-dock .sd-tx { display:none; }
+@media (max-width:1140px) {
+  :root.map-inline #app #toolbar { zoom:1; left:calc(var(--map-x) + var(--map-w) / 2); }
+  :root.map-inline #app #mapActions > button.map-place { width:162px; }
+  :root.map-inline #app #mapActions > :is([data-point],[data-act="build.finish"],.map-repeat) .ico { display:none; }
+}
+@media (max-width:925px) {
+  :root.map-inline:not(.map-compact) #app .br-dock { flex-direction:column; right:8px; }
+  :root.map-inline #app #scaleBar { bottom:calc(var(--map-floor) / var(--uiz,1)); }
+  :root.map-inline #app #mapActions > button { padding-inline:4px; font-size:11px; }
+  :root.map-inline #app #mapActions > button.map-place { width:151px; }
+}
+@media (max-width:445px) {
+  :root.map-compact #app #mapActions:has(.map-place) > :is([data-point],[data-act="build.finish"]) .ico { display:none; }
+  :root.map-compact #app #mapActions:has(.map-place) > button { padding-inline:4px; font-size:11px; }
+  :root.map-compact #app #mapActions > button.map-place small { font-size:10px; }
+}
 :root.map-compact #app #buildStack #draftbar {
   width:100%; display:flex; flex-flow:row nowrap; align-items:center; justify-content:center; min-width:0; gap:2px;
   padding:3px; max-width:none; overflow-x:auto; scrollbar-width:none; border-radius:15px;

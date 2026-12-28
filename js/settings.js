@@ -42,6 +42,7 @@
     keys: {},             // 自定义物理键位
     recentColors: [],      // 最近使用的自定义线路颜色
     lineTags: false, taskPins: false,
+    buildAim: null,  // 未选择时根据触屏与窗口大小启用。显式选择在本机记住，建站、绘线共用。
     detail: 'simple',
     seenTips: [],
   };
