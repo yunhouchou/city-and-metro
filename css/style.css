@@ -818,6 +818,7 @@ table.tbl th:first-child, table.tbl td:first-child { text-align: left; }
 #draftbar .btn.ghost.danger:hover { background: var(--bad-soft); }
 #draftbar .iconbtn[disabled] { opacity: .35; cursor: default; }
 #draftbar .batch-open { min-height: 34px; padding: 5px 9px; color: var(--accent); background: var(--surface-2); }
+:root.map-compact #app #draftbar .batch-open { min-height: 41px; flex: none; padding: 0 5px; font-size: 12px; white-space: nowrap; }
 .btn.batch-detail { width: 100%; margin-bottom: 10px; justify-content: space-between; }
 .batch-panel { display: grid; grid-template-columns: minmax(0,1fr); gap: 10px; }
 .batch-total { position: sticky; z-index: 1; top: -2px; background: var(--surface-solid); border-radius: 13px; padding: 11px 12px; border: 1px solid var(--line); box-shadow: var(--shadow-sm); }

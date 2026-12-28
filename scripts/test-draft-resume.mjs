@@ -183,3 +183,26 @@ S.remove(saved.slotId);
 assert.equal(S.latest().slotId, newer.slotId);
 assert.ok(!store.has(C.CFG.saves.prefix + 'resumeDraft'));
 console.log('PASS interrupted save, manual-slot isolation, discard, replaced base, other tabs and deletion');
+
+// Upgrading the rules triggers the backup path instead of the fast cache path.
+// The pending draft must still be applied only by Continue, never to the backup.
+g = C.Game.restore(copy(legacy));
+const old = await S.save(g, 'manual');
+assert.ok(old.ok, old.error);
+const env = JSON.parse(store.get(old.key));
+const prior = JSON.parse(env.body);
+env.gameVersion = prior.meta.gameVersion = '3.6.0';
+prior.rulesRevision = 31;
+prior.traffic.v = 9;
+env.body = JSON.stringify(prior);
+env.checksum = C.U.fnv(env.body);
+const oldText = JSON.stringify(env);
+store.set(old.key, oldText);
+assert.ok(g.restoreDraftSnapshot(pending.draft));
+assert.ok(S.checkpointDraft(g, { ...old, updatedAt: old.savedAt, netHash: C.U.fnv(JSON.stringify(g.net)) }));
+const upgrade = await S.load(S.latest().slotId, true);
+same(upgrade.__resumeDraft.net, planned);
+assert.equal(upgrade.draft, undefined);
+assert.equal(store.get(S.slotInfo(upgrade.__backupSlot).key), oldText);
+assert.equal((await S.load(upgrade.__backupSlot, true)).__resumeDraft, undefined);
+console.log('PASS upgrading the traffic model retains the latest draft separately from the original backup');
