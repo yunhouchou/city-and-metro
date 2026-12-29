@@ -110,7 +110,8 @@
 #mapAim::before { top:12px; left:-8px; width:8px; height:2px; box-shadow:34px 0 var(--accent); }
 #mapAim::after { top:-8px; left:12px; width:2px; height:8px; box-shadow:0 34px var(--accent); }
 :root.map-shell :is(body.following,body.cinema) :is(#mapPopup,#mapAim),
-:root.map-shell:is(.cm-layers-open,.cm-legend-expanded) :is(#mapAim,#newsHost,#objBar) { display:none; }
+:root.map-shell.cm-layers-open #mapAim,
+:root.map-shell:is(.cm-layers-open,.cm-legend-expanded) :is(#newsHost,#objBar) { display:none; }
 /* 手机主界面。用可用宽高排布，不依赖固定的状态栏高度。 */
 :root.map-compact #app :is(#hudTop,#toolbar,#buildStack,#dock,.br-dock,#rightPanel) { zoom:1; }
 :root.map-compact #app #hudTop {
@@ -285,7 +286,7 @@
 }
 :root.map-shell #app #toolopts .map-aim-toggle[aria-pressed=false] .ico { display:none; }
 :root.map-shell.map-options #app #mapActions > button.map-place { pointer-events:none; opacity:.5; }
-:root.map-shell:is(.cm-map-detail,.cm-layers-open,.cm-legend-expanded,.map-popover) #app #mapActions > button.map-place { display:none; }
+:root.map-shell:is(.cm-map-detail,.cm-layers-open,.map-popover) #app #mapActions > button.map-place { display:none; }
 :root.map-shell.map-options:not(.map-inline) #app #mapActions > button.map-place { display:none; }
 :root.map-tools-tight #app .br-dock .sd-tx { display:none; }
 @media (max-width:1140px) {

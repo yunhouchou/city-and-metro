@@ -36,6 +36,28 @@ export async function checkAim({evaluate:E, send, until, delay, screenshot}) {
     const r=document.querySelector('#mapAim').getBoundingClientRect();
     return r.width ? {x:r.x+r.width/2,y:r.y+r.height/2} : {x:innerWidth/2,y:innerHeight/2};
   });
+  const layerButton='#dock .layers', fold='#legendCard .ly-fold';
+  const drawing=()=>E('[CM.tools.tool,CM.tools.chain,CM.tools.bends.length,Object.keys(CM.tools.net().stations).length]');
+  async function checkLayer(id) {
+    await until(aiming+' && CM.tools.cursor?.aim && CM.ui.mapShell.place.getClientRects().length',30000);
+    assert.deepEqual(await E('[CM.ui.layer,CM.R.layer]'),[id,id]);
+    assert.ok(await run(({x,y})=>!CM.ui.legendCard.contains(document.elementFromPoint(x,y)),await aim()),
+      'Legend covers the crosshair on '+id);
+  }
+  async function chooseLayer(id) {
+    const before=await drawing();
+    await tap(layerButton);
+    await until('CM.ui.layerPanelOpen()',5000);
+    assert.ok(await E('!CM.ui.mapShell.place.getClientRects().length || CM.ui.mapShell.place.disabled'),
+      'Cannot place a station while choosing layers');
+    await tap('#layerPanel [data-layer="'+id+'"]');
+    await until('!CM.ui.layerPanelOpen()',5000);
+    // Use expanded legends on a wide tablet. Rotating later may collapse the key.
+    if(await E('CM.ui._lyFold'))await tap(fold);
+    await until('document.documentElement.classList.contains("cm-legend-expanded")',5000);
+    await checkLayer(id);
+    assert.deepEqual(await drawing(),before,'Switching layers changed the draft or drawing tool');
+  }
   const checkToolbar=async()=>{
     await until(aiming,10000);
     await run(()=>{
@@ -102,12 +124,28 @@ export async function checkAim({evaluate:E, send, until, delay, screenshot}) {
   const initial=await count(), funds=await E('CM.game.econ.funds');
   await tap(station);
   await checkToolbar();
+  await tap(layerButton);
+  await until('CM.ui.layerPanelOpen()',5000);
+  await press(await freeSite());
+  await until('!CM.ui.layerPanelOpen()',5000);
+  assert.equal(await count(),initial,'Dismissing the layer picker placed a station');
+  await chooseLayer('pop');
+  await checkToolbar();
   await press(await freeSite());
   assert.equal(await count(),initial);
   await dragMap(true);
+  await checkLayer('pop');
   await screenshot('station');
   await addStop();
+  await tap(fold);
+  await until('CM.ui._lyFold',5000);
+  await checkLayer('pop');
   await dragMap();
+  await tap(fold);
+  await until('!CM.ui._lyFold',5000);
+  await checkLayer('pop');
+  await chooseLayer('station');
+  await screenshot('station-flow');
   await addStop();
   await checkToolbar();
   console.log('PASS tablet crosshair, finger tap, long drag and continuous station placement');
@@ -119,13 +157,18 @@ export async function checkAim({evaluate:E, send, until, delay, screenshot}) {
   assert.ok(await E('!CM.tools.chain'));
   await addStop();
   assert.ok(await E('!!CM.tools.chain'));
+  await chooseLayer('flow');
   await dragMap();
+  await checkLayer('flow');
   const first=await label();
   assert.match(first,price);
   assert.match(first,/\d\s*k?m\b/i);
   await dragMap();
+  await checkLayer('flow');
   const second=await label();
   assert.match(second,price);
+  assert.match(second,/\d\s*k?m\b/i);
+  assert.notEqual(first.match(/[\d.]+\s*k?m\b/i)[0],second.match(/[\d.]+\s*k?m\b/i)[0]);
   assert.notEqual(first.match(price)[0],second.match(price)[0]);
   assert.equal(await E('Object.keys(CM.game.draft.net.segments).length'),0);
   await checkToolbar();
@@ -135,6 +178,19 @@ export async function checkAim({evaluate:E, send, until, delay, screenshot}) {
   assert.deepEqual(await E('CM.R.stats.counts'),idleCounts);
   await screenshot('line');
   assert.ok(await E('getComputedStyle(CM.ui.mapShell.place).backgroundImage.includes("gradient")'));
+  if(!gpu){
+    const before=await drawing();
+    const layers=await E('CM.UI.LAYERS.map(l=>l.id)');
+    for (const id of layers) {
+      await run(id=>{ CM.ui.setLayer(id); },id);
+      await until('CM.tools.cursor?.aim && !CM.ui.mapShell.place.disabled && CM.R.stats.idle',60000);
+      await checkLayer(id);
+      assert.deepEqual(await drawing(),before,id);
+      assert.equal(await label(),second,'Preview changed on '+id);
+    }
+    console.log('PASS unchanged drawing and quote on all '+layers.length+' overlays');
+    await chooseLayer('flow');
+  }
   await addStop();
   const km=await run(()=>{
     const n=CM.game.draft.net, segs=Object.values(n.segments);
@@ -162,6 +218,7 @@ export async function checkAim({evaluate:E, send, until, delay, screenshot}) {
     for (const [w,h] of [[820,1180],[768,1024],[1024,768],[1180,790]]) {
       await size(w,h);
       await until('CM.R.stats.idle',60000);
+      await checkLayer('flow');
       await screenshot('bend-'+w);
       await checkToolbar();
     }
@@ -175,6 +232,11 @@ export async function checkAim({evaluate:E, send, until, delay, screenshot}) {
     await tap('[data-point="bend"]');
     console.log('PASS toggle while drawing, bend, undo, portrait/landscape, light mode, no idle drawing');
   }
+  const beforeClose=await drawing();
+  await tap('#legendCard .lc-head .iconbtn');
+  await checkLayer('none');
+  assert.deepEqual(await drawing(),beforeClose,'Closing the active layer ended the line');
+  console.log('PASS population and flow overlays, legend controls, layer dismissal and uninterrupted drawing');
   await tap('[data-act="build.finish"]');
   if (!gpu) {
     const before=await count();

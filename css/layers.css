@@ -75,6 +75,13 @@
 :root.map-compact.cm-legend-expanded:not(.cm-layers-open) #app #dock:not(.hidden) {visibility:hidden}
 :root.map-compact.map-landscape.cm-legend-expanded:not(.cm-layers-open) #app #dock:not(.hidden) {visibility:visible}
 :root.map-compact.map-landscape.cm-legend-expanded #legendCard[data-layer] {left:calc(var(--map-x,0px) + 62px)}
+/* 平板瞄准时给准星留出空间，图例收窄，建站与绘线落点都不随图例移动。 */
+:root.map-inline:not(.map-compact) #app:has(> #mapAim:not([hidden])) #legendCard[data-layer] {
+  max-width:calc((var(--map-w) / 2 - 30px) / var(--uiz,1) - 78px);
+}
+:root.map-inline.map-compact #app:has(> #mapAim:not([hidden])) #legendCard[data-layer] {
+  max-width:calc(var(--map-w) / 2 - 92px);
+}
 /* 临时通知随图例避让，切换和滚动时不跨过筛选控件。 */
 :root.cm-layer-active #app #feed, :root.cm-layers-open #app #feed {transition-property:opacity}
 :root.cm-legend-expanded #app #legendCard:not(.hidden), :root.cm-layers-open #app #layerPanel:not(.hidden) {z-index:41}

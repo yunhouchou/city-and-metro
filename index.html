@@ -335,7 +335,7 @@
     }
     // 先并发下载，再按依赖顺序执行。网络错误只重试缺失的文件，避免后续模块在依赖缺失时运行。
     // GitHub Pages 从源码发布。统一刷新旧版入口缓存，构建版已带指纹的 URL 沿用原值。
-    const versioned = url => url.includes('?') ? url : url + '?v=3.7.0-draft.8';
+    const versioned = url => url.includes('?') ? url : url + '?v=3.7.0-draft.9';
     const urls = files.map(node => versioned(node.getAttribute('src')));
     const main = urls.pop();
     let styled = 0, next = 0;

@@ -227,7 +227,7 @@
     m.place = button('map-place primary', null, tr('在此建站', 'Place here'), () => {
       const t = ui.tools;
       if (!t.aiming() || m.aim.hidden || m.options || m.page || t.ptr || t.touches.size || t.drag ||
-          t.platDrag || ui.blocking() || ui.layerPanelOpen() || root.classList.contains('cm-legend-expanded') || !ui.g()) return;
+          t.platDrag || ui.blocking() || ui.layerPanelOpen() || !ui.g()) return;
       const { mod, bend, st } = aimTarget(ui);
       // 双击刚放下的站不能误触结束绘线，也不能在同一个位置重复落站。
       if (st && (t.tool === 'station' || st === t.chain)) return;
@@ -267,7 +267,8 @@
   // 走地图本身的绘制时机。镜头已完成投影，本帧报价与地图虚线使用同一份曲线。
   P.updateBuildAim = function () {
     const m = this.mapShell, t = this.tools;
-    if (m.aim.hidden || m.options || this.layerPanelOpen() || root.classList.contains('cm-legend-expanded')) {
+    // 展开的图例只占用侧边。仅在选择图层的菜单打开时暂停瞄准。
+    if (m.aim.hidden || m.options || this.layerPanelOpen()) {
       clearAim(this);
       return;
     }

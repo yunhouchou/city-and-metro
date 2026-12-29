@@ -11,7 +11,8 @@ const idleOnly=!!process.env.CM_IDLE_ONLY;
 const aimOnly=!!process.env.CM_AIM_ONLY;
 const difficultyOnly=!!process.env.CM_DIFFICULTY_ONLY;
 const albumOnly=!!process.env.CM_ALBUM_ONLY;
-const silentCheck=buildBatchOnly||draftOnly||passageOnly||timeOnly||renderOnly||idleOnly||aimOnly||difficultyOnly||albumOnly;
+const audioUIOnly=!!process.env.CM_AUDIO_UI_ONLY;
+const silentCheck=buildBatchOnly||draftOnly||passageOnly||timeOnly||renderOnly||idleOnly||aimOnly||difficultyOnly||albumOnly||audioUIOnly;
 const geoFixture=!silentCheck&&process.env.CM_GEO_RECOVERY_ONLY?{faults:new Map([['bj',[503]]]),requests:[]}:null;
 async function simulateGeoFailure(url, response) {
   if (silentCheck && /\.(?:wav|mp3|ogg|m4a|aac|flac|opus|webm|aiff?|weba)$/i.test(decodeURIComponent(url.pathname))) {
@@ -68,7 +69,23 @@ if(silentCheck){
   await send('Page.navigate',{url:gameURL});
 }
 await until('!!window.CM?.ui&&!!document.querySelector(".start-menu")',30000).catch(e=>{throw Error([e.message,...errors.slice(0,2)].join('\n'))});
-if(albumOnly){
+if(audioUIOnly){
+ // Only test the controls in a browser with both Web Audio entry points disabled.
+ await send('Emulation.setDeviceMetricsOverride',{width:1180,height:790,mobile:true,deviceScaleFactor:1});
+ await until('!document.getElementById("boot")');
+ if(await evaluate('!!window.AudioContext || !!window.webkitAudioContext || CM.Settings.get("sound")'))throw Error('Expected silent test environment');
+ await evaluate('CM.ui.showSettings("audio");true');
+ const status='document.querySelector(".settings [role=status][data-state]")?.dataset.state';
+ await until(status+'==="muted"',5000);
+ await screenshot('sound-muted');
+ await evaluate('document.querySelector(".settings [data-audio-retry]").click();true');
+ if(await evaluate('CM.Settings.get("sound")'))throw Error('Retry unexpectedly changed the saved mute setting');
+ await evaluate('document.querySelector(".settings [data-setting=sound]").click();true');
+ await evaluate('document.querySelector(".settings [data-audio-retry]").click();true');
+ await until(status+'==="unavailable"',5000);
+ await screenshot('sound-unavailable');
+ console.log('PASS sound status, mute protection and unavailable API fallback');
+}else if(albumOnly){
  const {checkAlbum}=await import('./album-browser-cases.mjs');
  await checkAlbum({evaluate,send,until,delay,screenshot});
 }else if(difficultyOnly){

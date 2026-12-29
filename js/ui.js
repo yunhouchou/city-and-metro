@@ -3252,9 +3252,43 @@
       },
       audio: function () {
         volRows.length = 0;
+        const en = S.get('language') === 'en';
+        const status = h('span', { role: 'status' });
+        const messages = {
+          muted: en ? 'Sound is off or master volume is zero.' : '声音已关闭或总音量为零',
+          idle: en ? 'Tap to start audio.' : '轻点按钮启动音频',
+          starting: en ? 'Starting audio…' : '正在启动音频…',
+          running: en ? 'Audio clock is running. If silent, check Silent Mode, volume and Bluetooth.' : '音频时钟正常。若仍无声，请检查静音模式、媒体音量和蓝牙输出。',
+          stalled: en ? 'Audio clock stopped. Tap to restart.' : '音频时钟已停止，请轻点恢复',
+          interrupted: en ? 'Audio was interrupted. Tap to resume.' : '音频被系统中断，请轻点恢复',
+          suspended: en ? 'Audio is paused. Tap to resume.' : '浏览器已暂停音频，请轻点恢复',
+          closed: en ? 'Audio was closed. Tap to restart.' : '音频已关闭，请轻点恢复',
+          unavailable: en ? 'Audio unavailable. Reload this page.' : '无法启动音频，请重新载入网页',
+        };
+        function updateStatus() {
+          if (document.hidden) return;
+          const state = CM.Sound?.status?.() || 'unavailable';
+          if (state === status.dataset.state) return;
+          status.dataset.state = state;
+          status.textContent = messages[state] || messages.unavailable;
+        }
+        updateStatus();
+        setTimeout(function refresh() {
+          if (!status.isConnected) return;
+          updateStatus();
+          setTimeout(refresh, 500);
+        }, 500);
+        const retry = h('button', { class: 'btn', 'data-silent': '1', 'data-audio-retry': '1', onclick: function () {
+          clearTimeout(previewTimer);
+          if (!S.get('sound')) return self.toast(en ? 'Turn sound on first.' : '请先启用声音', 'info');
+          if (!S.get('volume')) return self.toast(en ? 'Raise the master volume first.' : '请先调高总音量', 'info');
+          if (!CM.Sound?.retry?.()) self.toast(messages.unavailable, 'warn');
+          updateStatus();
+        } }, ic('play', 14), en ? 'Restart & test' : '恢复并试听');
         return [group('声音'),
           row('sound', '启用声音', toggle('sound', function () { volRows.forEach(function (r) { r.classList.toggle('off', !S.get('sound')); }); })),
           volRow('volume', 'sound', '总音量', '界面音效与全部声音'),
+          row('sound', en ? 'Audio status' : '音频状态', retry, status),
           volRow('trainVol', 'train', '列车音效', '列车行驶、进出站与车门提示；跟随列车时更突出'),
           volRow('ambVol', 'building', '城市环境音', '车流、人声、水面与鸟鸣，随镜头位置、城区和时段变化')];
       },
