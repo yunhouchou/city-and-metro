@@ -2701,6 +2701,21 @@
     if (this._menuOutside) { window.removeEventListener('pointerdown', this._menuOutside, true); this._menuOutside = null; }
     if (this.dropdown) { this.dropdown.remove(); this.dropdown = null; }
   };
+  UI.prototype.showAlbum = function (cityId) {
+    const g = this.g(), speed = g?.speed || 0;
+    if (g?.jumping || document.querySelector('dialog.album[open]')) return;
+    if (speed) g.setSpeed(0);
+    const resume = () => {
+      if (speed && this.g() === g && !g.econ.failed && !g.jumping && !g.settlementError) g.setSpeed(speed);
+    };
+    try {
+      if (g) CM.Album.update(g);
+      return CM.AlbumUI.open(cityId, resume);
+    } catch (error) {
+      resume();
+      throw error;
+    }
+  };
   UI.prototype.showMenu = function (anchor) {
     this.toggleLayerPanel(false); this.closeTimeOptions(); this.toggleMetricsMore(false);
     if (this.tools) { this.tools.keys.clear(); this.tools.keyMods = {}; }
@@ -2709,6 +2724,10 @@
     const item = function (icon, label, fn, key) { return h('button', { onclick: function () { self.closeMenu(); fn(); } }, ic(icon), h('span', { class: 'grow' }, label), key ? h('kbd', null, key) : null); };
     const narrowItem = function (icon, label, fn) { const b = item(icon, label, fn); b.classList.add('dd-narrow'); return b; };
     const g = this.g();
+    const album = item('trophy', CM.I18n?.get() === 'en' ? 'City badges' : '城市成就',
+      () => self.showAlbum(CM.AlbumGoals.cities.find(c => c.map === g?.mapId)?.id));
+    album.classList.add('album-open');
+    album.setAttribute('aria-haspopup', 'dialog');
     const dd = h('div', { class: 'dropdown' },
       h('div', { class: 'dd-head' }, h('img', { src: 'img/logo-white.png', alt: '' }), h('div', null, h('b', null, g ? g.name : '城市与地铁'), h('div', { class: 'tiny muted' }, g ? (g.econ.isFree() ? '自由建造' : '经营挑战') + ' · ' + g.clock.y + '年' + g.clock.m + '月' : ''), g ? h('div', { class: 'tiny ' + (self.save.state === 'error' ? 'bad' : (self.isSaved() ? 'good' : 'muted')) }, self.saveStatusText()) : null)),
       item('save', '保存进度', function () { self.manualSave(); }),
@@ -2716,6 +2735,7 @@
       h('hr'),
       g && CM.DATA.briefing ? item('briefing', '开局简报', function () { self.showBriefing(); }) : null,
       g ? item('book', '城市纪事', function () { self.openStats('milestones'); }) : null,
+      album,
       g ? item('book', '新手指南', function () { self.openPage('guide', null, { root: true }); }) : null,
       item('help', '操作说明', function () { self.openPage('help', null, { root: true }); }),
       item('megaphone', '更新公告', function () { self.showNews(); }),

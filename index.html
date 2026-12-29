@@ -64,6 +64,7 @@
   <link rel="stylesheet" href="css/development.css">
   <link rel="stylesheet" href="css/mobility.css">
   <link rel="stylesheet" href="css/screens.css">
+  <link rel="stylesheet" href="css/album.css">
   <link rel="stylesheet" href="css/map-shell.css">
   <link rel="stylesheet" href="css/layers.css">
   <link rel="stylesheet" href="css/station-studio.css">
@@ -200,6 +201,11 @@
   <script src="js/soundscape.js"></script>
   <script src="js/tools.js"></script>
   <script src="js/ui.js"></script>
+  <script src="js/album-goals.js"></script>
+  <script src="js/album-metrics.js"></script>
+  <script src="js/album.js"></script>
+  <script src="js/album-medals.js"></script>
+  <script src="js/album-ui.js"></script>
   <script src="js/screens.js"></script>
   <script src="js/sketch.js"></script>
   <script src="js/pages.js"></script>
@@ -329,7 +335,7 @@
     }
     // 先并发下载，再按依赖顺序执行。网络错误只重试缺失的文件，避免后续模块在依赖缺失时运行。
     // GitHub Pages 从源码发布。统一刷新旧版入口缓存，构建版已带指纹的 URL 沿用原值。
-    const versioned = url => url.includes('?') ? url : url + '?v=3.7.0-draft.7';
+    const versioned = url => url.includes('?') ? url : url + '?v=3.7.0-draft.8';
     const urls = files.map(node => versioned(node.getAttribute('src')));
     const main = urls.pop();
     let styled = 0, next = 0;

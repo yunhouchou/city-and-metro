@@ -194,6 +194,8 @@
       if (!g.backupFailed) ui.doAutosave();
     }
     ui.renderToolbar();
+    CM.Album.attach(g);
+    albumDaily = g.model.settled ? g.model.daily : null;
     if (!R.cam.view && CM.Settings.get('mapView') === '3d') R.fallback2D(true);
   }
   // 驱动开局 / 读档生成器：等待工作线程时让出主线程，普通步骤按短时间片推进。
@@ -329,6 +331,7 @@
     ui.clearCelebrations(); ui.clearToasts(); ui._nav = null;
     if (CM.game && CM.game.model) CM.game.model.retired = true;   // 返回主菜单：放弃旧进度尚未发出的交通计算
     CM.game = null;
+    albumDaily = null;
     exitIdle();
     ui._todoCnt = null;
     ui._opsYm = ui._opsDaily = ui._revenueLegend = ui._bgLegend = ui._totCity = ui.voSeen = null;
@@ -366,6 +369,7 @@
   let sampleStart = 0, previousPaint = 0, baseline = null;
   let uiDt = 0, inputAt = 0, gestureAt = -Infinity, agentDt = 0;
   let frameId = 0, idleTimer = 0, dirty = false, hoverOnly = false;
+  let albumDaily = null;
   function sample(t, reset) {
     // 仅在实际绘制或进入休眠时更新一次统计，不为刷新计数器启动定时绘制。
     const elapsed = t - sampleStart;
@@ -520,6 +524,11 @@
     try { g.update(dt); } catch (e) { console.error(e); }
     const simulated = performance.now() - workStarted;
     if (!g.speed && ((!wasSettled && g.model.settled) || daily !== g.model.daily)) wakeMap('traffic');
+    // 工作线程也可能在两帧间交回客流。只在已发布的日均结果发生变化时检查一次。
+    if (g.model.settled && !g.jumping && !g.pending && albumDaily !== g.model.daily) {
+      albumDaily = g.model.daily;
+      CM.Album.update(g);
+    }
     agentDt += dt;
     if (g.speed || dirty || R.interacting || agentDt >= .08) {
       try { CM.agents.update(Math.min(agentDt,.1), g, R); } catch (e) { console.error(e); }

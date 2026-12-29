@@ -454,7 +454,9 @@
     };
 
     const rail = h('aside', { class: 'ms2-rail' },
-      h('div', { class: 'ms2-head' }, h('button', { class: 'iconbtn', 'data-tip': '返回主菜单', 'data-key': 'Esc', onclick: back }, ic('back')), h('h2', null, '选择地图'), h('span', { class: 'grow' }), count),
+      h('div', { class: 'ms2-head' }, h('button', { class: 'iconbtn', 'data-tip': '返回主菜单', 'data-key': 'Esc', onclick: back }, ic('back')), h('h2', null, '选择地图'), h('span', { class: 'grow' }), count,
+        h('button', { class:'album-open', 'aria-haspopup':'dialog', onclick: () => self.showAlbum() },
+          ic('trophy', 16), CM.I18n?.get() === 'en' ? 'Badges' : '城市成就')),
       h('div', { class: 'ms2-search' }, ic('search', 16), search, clear),
       filters,
       h('div', { class: 'ms2-lh' }, h('span', null, '由易到难'), h('span', { class: 'tiny muted' }, '↑↓ 切换 · Enter 开始')),

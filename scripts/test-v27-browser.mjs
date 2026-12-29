@@ -10,7 +10,8 @@ const renderOnly=!!process.env.CM_RENDER_ONLY;
 const idleOnly=!!process.env.CM_IDLE_ONLY;
 const aimOnly=!!process.env.CM_AIM_ONLY;
 const difficultyOnly=!!process.env.CM_DIFFICULTY_ONLY;
-const silentCheck=buildBatchOnly||draftOnly||passageOnly||timeOnly||renderOnly||idleOnly||aimOnly||difficultyOnly;
+const albumOnly=!!process.env.CM_ALBUM_ONLY;
+const silentCheck=buildBatchOnly||draftOnly||passageOnly||timeOnly||renderOnly||idleOnly||aimOnly||difficultyOnly||albumOnly;
 const geoFixture=!silentCheck&&process.env.CM_GEO_RECOVERY_ONLY?{faults:new Map([['bj',[503]]]),requests:[]}:null;
 async function simulateGeoFailure(url, response) {
   if (silentCheck && /\.(?:wav|mp3|ogg|m4a|aac|flac|opus|webm|aiff?|weba)$/i.test(decodeURIComponent(url.pathname))) {
@@ -67,7 +68,10 @@ if(silentCheck){
   await send('Page.navigate',{url:gameURL});
 }
 await until('!!window.CM?.ui&&!!document.querySelector(".start-menu")',30000).catch(e=>{throw Error([e.message,...errors.slice(0,2)].join('\n'))});
-if(difficultyOnly){
+if(albumOnly){
+ const {checkAlbum}=await import('./album-browser-cases.mjs');
+ await checkAlbum({evaluate,send,until,delay,screenshot});
+}else if(difficultyOnly){
  const {checkDifficulty}=await import('./difficulty-browser-cases.mjs');
  await checkDifficulty({evaluate,send,until,delay,screenshot});
 }else if(aimOnly){
